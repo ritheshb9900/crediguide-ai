@@ -40,15 +40,11 @@ const APPLICANT_NAV_ITEMS: NavItem[] = [
     label: "My Profile",
     href: "/dashboard/profile",
     icon: User,
-    comingSoon: true,
-    phase: "Phase 4B.2",
   },
   {
     label: "Loan Products",
     href: "/dashboard/products",
     icon: Briefcase,
-    comingSoon: true,
-    phase: "Phase 4B.2",
   },
   {
     label: "Applications",
@@ -104,8 +100,8 @@ export default function ApplicantDashboardLayout({
     ? [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.email
     : "Applicant";
 
-  // 1. Loading State: Skeleton Shell
-  if (isLoading) {
+  // 1. Loading State: Skeleton Shell (only during initial auth bootstrap before user is established)
+  if (isLoading && !user) {
     return (
       <div className="flex min-h-[calc(100vh-4rem)] bg-slate-50 dark:bg-slate-950">
         <aside className="hidden md:flex w-64 flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6">

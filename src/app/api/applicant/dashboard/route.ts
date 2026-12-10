@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { UserRole, ApplicationStatus } from "@/generated/prisma/enums";
 import { requireRole } from "@/lib/auth/rbac";
 import { toFinancialNumber } from "@/lib/financial";
+import { calculateProfileCompletion } from "@/lib/applicant/profile";
 
 /**
  * Active loan application statuses under review or operational processing.
@@ -16,77 +17,6 @@ const ACTIVE_STATUS_SET = new Set<ApplicationStatus>([
   ApplicationStatus.CONDITIONALLY_ELIGIBLE,
   ApplicationStatus.RECOMMENDED,
 ]);
-
-interface ProfileFieldCheck {
-  key: string;
-  label: string;
-  isFilled: boolean;
-}
-
-/**
- * Calculates accurate profile completion metrics without guesswork.
- */
-function calculateProfileCompletion(applicant: {
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone: string | null;
-  employmentType: string;
-  employerName: string | null;
-  monthlyNetIncome: unknown;
-  city: string | null;
-  state: string | null;
-  pincode: string | null;
-  residenceType: string | null;
-  age: number | null;
-  dateOfBirth: Date | null;
-}) {
-  const isSalaried = applicant.employmentType?.toUpperCase().includes("SALARIED");
-  const incomeNumber = toFinancialNumber(applicant.monthlyNetIncome as number) ?? 0;
-
-  const checks: ProfileFieldCheck[] = [
-    { key: "firstName", label: "First Name", isFilled: Boolean(applicant.firstName?.trim()) },
-    { key: "lastName", label: "Last Name", isFilled: Boolean(applicant.lastName?.trim()) },
-    { key: "email", label: "Email", isFilled: Boolean(applicant.email?.trim()) },
-    { key: "phone", label: "Phone Number", isFilled: Boolean(applicant.phone?.trim()) },
-    {
-      key: "employmentType",
-      label: "Employment Type",
-      isFilled: Boolean(applicant.employmentType && applicant.employmentType !== "UNSPECIFIED"),
-    },
-    { key: "monthlyNetIncome", label: "Monthly Income", isFilled: incomeNumber > 0 },
-    { key: "city", label: "City", isFilled: Boolean(applicant.city?.trim()) },
-    { key: "state", label: "State", isFilled: Boolean(applicant.state?.trim()) },
-    { key: "pincode", label: "PIN Code", isFilled: Boolean(applicant.pincode?.trim()) },
-    { key: "residenceType", label: "Residence Type", isFilled: Boolean(applicant.residenceType?.trim()) },
-    {
-      key: "ageOrDob",
-      label: "Age / Date of Birth",
-      isFilled: Boolean((applicant.age && applicant.age > 0) || applicant.dateOfBirth),
-    },
-  ];
-
-  if (isSalaried) {
-    checks.push({
-      key: "employerName",
-      label: "Employer Name",
-      isFilled: Boolean(applicant.employerName?.trim()),
-    });
-  }
-
-  const completedCount = checks.filter((c) => c.isFilled).length;
-  const totalCount = checks.length;
-  const percentage = Math.round((completedCount / totalCount) * 100);
-  const missingFields = checks.filter((c) => !c.isFilled).map((c) => c.label);
-
-  return {
-    percentage,
-    isComplete: completedCount === totalCount,
-    completedFields: completedCount,
-    totalFields: totalCount,
-    missingFields,
-  };
-}
 
 export async function GET(request: Request) {
   // 1. Authoritative Role Verification: strictly LOAN_APPLICANT

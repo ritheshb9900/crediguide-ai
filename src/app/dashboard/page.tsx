@@ -381,8 +381,8 @@ export default function ApplicantDashboardPage() {
 
       {/* D. Quick Action Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Action 1: Explore Products (points to existing active catalog on landing page until Phase 4B.2) */}
-        <Link href="/#products" className="block">
+        {/* Action 1: Explore Products */}
+        <Link href="/dashboard/products" className="block">
           <Card className="h-full hover:border-blue-400 hover:shadow-xs transition-all cursor-pointer">
             <CardContent className="p-5 flex items-start gap-4">
               <div className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 flex items-center justify-center shrink-0">
@@ -481,7 +481,7 @@ export default function ApplicantDashboardPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                <Link href="/#products">
+                <Link href="/dashboard/products">
                   <Button size="sm" className="text-xs cursor-pointer">
                     Browse Available Products
                   </Button>
