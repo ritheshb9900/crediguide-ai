@@ -111,8 +111,11 @@ async function testChatOrchestrationFlow() {
   if (!r6.readyForAssessment) {
     throw new Error("Turn 6 failed: readyForAssessment should be true after Turn 6");
   }
-  if (!r6.assessment || r6.status !== "ELIGIBLE") {
-    throw new Error(`Turn 6 failed: Expected status ELIGIBLE, got ${r6.status}`);
+  if (!r6.assessment || r6.status !== "CONDITIONAL") {
+    throw new Error(`Turn 6 failed: Expected status CONDITIONAL (credit score not provided), got ${r6.status}`);
+  }
+  if (!r6.assessment.requiresMoreInformation) {
+    throw new Error("Turn 6 failed: Expected requiresMoreInformation = true when credit score is missing");
   }
   if (Math.abs(r6.financialMetrics.proposedMonthlyEmi - 17195.12) > 1.0) {
     throw new Error(`Turn 6 failed: Expected EMI ≈ 17195.12, got ${r6.financialMetrics.proposedMonthlyEmi}`);

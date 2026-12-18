@@ -343,7 +343,7 @@ async function runTests() {
       }
 
       assert.strictEqual(finalBody?.readyForAssessment, true);
-      assert.strictEqual(finalBody?.status, "ELIGIBLE");
+      assert.strictEqual(finalBody?.status, "CONDITIONAL");
 
       const afterApplicants = await prisma.applicant.count();
       const afterAssessments = await prisma.eligibilityAssessment.count();

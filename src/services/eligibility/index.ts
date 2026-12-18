@@ -1,5 +1,5 @@
 import { UserRole } from "@/generated/prisma/enums";
-import { parsePersistableFoirRatio } from "@/lib/applicant/applications";
+import { parsePersistableFoirPercentage } from "@/lib/applicant/applications";
 import { SessionContext } from "@/lib/auth/types";
 import { toRequiredFinancialNumber } from "@/lib/financial";
 import { getDataProvider } from "@/services/data";
@@ -9,6 +9,19 @@ import {
   EligibilityAssessmentRequestSchema,
 } from "@/types/domain";
 import { evaluateLoanEligibility } from "./engine";
+
+function inferCriterionCategory(criterionName: string): string {
+  const lower = criterionName.toLowerCase();
+  if (lower.includes("age")) return "AGE";
+  if (lower.includes("income")) return "INCOME";
+  if (lower.includes("foir")) return "FOIR";
+  if (lower.includes("tenure")) return "TENURE";
+  if (lower.includes("employment")) return "EMPLOYMENT";
+  if (lower.includes("credit score")) return "CREDIT_SCORE";
+  if (lower.includes("requested loan amount") || lower.includes("product limit")) return "LOAN_AMOUNT";
+  if (lower.includes("borrowing capacity") || lower.includes("repayment")) return "CAPACITY";
+  return "POLICY_RULE";
+}
 
 export class EligibilityServiceError extends Error {
   constructor(
@@ -144,15 +157,15 @@ export async function assessLoanEligibility(
     documents,
   });
 
-  // 4. Validate FOIR against persisted Decimal(5, 2) ceiling [0, 999.99]
-  const foirRatio = parsePersistableFoirRatio(
+  // 4. Validate FOIR percentage against persisted Decimal(5, 2) ceiling [0, 999.99]
+  const foirPercent = parsePersistableFoirPercentage(
     evaluationResult.financialMetrics.existingFoirPercentage
   );
-  if (foirRatio === null) {
+  if (foirPercent === null) {
     throw new EligibilityServiceError(
       400,
       "FOIR_OUT_OF_RANGE",
-      "Existing monthly EMI relative to monthly net income produces an unrepresentable FOIR ratio (exceeds 999.99)."
+      "Existing monthly EMI relative to monthly net income produces an unrepresentable FOIR percentage (exceeds 999.99%)."
     );
   }
 
@@ -179,7 +192,7 @@ export async function assessLoanEligibility(
         eligibleAmount: evaluationResult.financialMetrics.maxEligibleAmount,
         indicativeInterestRate: evaluationResult.financialMetrics.indicativeInterestRate,
         indicativeEmi: evaluationResult.financialMetrics.proposedMonthlyEmi,
-        foir: foirRatio,
+        foir: foirPercent,
         confidenceScore: 1.0,
         riskTier:
           evaluationResult.status === "ELIGIBLE"
@@ -192,7 +205,7 @@ export async function assessLoanEligibility(
         source: options.source ?? "DETERMINISTIC_API",
         criteria: evaluationResult.criteria.map((c) => ({
           criterionName: c.criterion,
-          criterionCategory: "POLICY_RULE",
+          criterionCategory: inferCriterionCategory(c.criterion),
           passed: c.status === "PASS",
           actualValue: c.applicantValue,
           expectedValue: c.requiredValue,

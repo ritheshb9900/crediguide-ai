@@ -227,6 +227,7 @@ export async function getOfficerDashboardData(context: SessionContext) {
           employmentType: true,
           creditScore: true,
           monthlyNetIncome: true,
+          existingMonthlyEmi: true,
         },
       },
       product: {
@@ -242,6 +243,13 @@ export async function getOfficerDashboardData(context: SessionContext) {
           status: true,
           riskTier: true,
           foir: true,
+          indicativeEmi: true,
+          criteria: {
+            select: {
+              criterionName: true,
+              actualValue: true,
+            },
+          },
         },
       },
       documents: {
@@ -414,6 +422,7 @@ export async function listOfficerAssignedApplications(
           employmentType: true,
           creditScore: true,
           monthlyNetIncome: true,
+          existingMonthlyEmi: true,
         },
       },
       product: {
@@ -429,6 +438,13 @@ export async function listOfficerAssignedApplications(
           status: true,
           riskTier: true,
           foir: true,
+          indicativeEmi: true,
+          criteria: {
+            select: {
+              criterionName: true,
+              actualValue: true,
+            },
+          },
         },
       },
       documents: {

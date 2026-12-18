@@ -673,6 +673,19 @@ async function runSuite() {
       const detailBody = await detailRes.json();
       assert.strictEqual(JSON.stringify(detailBody).includes("storageKey"), false);
       assert.ok(detailBody.application.assessment?.foir !== undefined);
+      assert.strictEqual(detailBody.application.assessment?.existingFoirPercentage, 9.09);
+      assert.ok(
+        typeof detailBody.application.assessment?.totalFoirPercentage === "number" &&
+          detailBody.application.assessment.totalFoirPercentage > 9.09
+      );
+      assert.strictEqual(detailBody.application.assessment?.criteria?.length, 9);
+
+      // Verify officer detail endpoint matches DB assessment percentage identically
+      const dbApp = await prisma.loanApplication.findUniqueOrThrow({
+        where: { id: app1.appId },
+        include: { assessment: true },
+      });
+      assert.strictEqual(Number(dbApp.assessment?.foir), 9.09);
 
       // Authorized officer download
       const dlRes = await officerDocDownloadHandler(

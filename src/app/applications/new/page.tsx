@@ -1421,6 +1421,18 @@ function NewApplicationWizardContent() {
                         {formatPercentage(
                           previewResult.financialMetrics.indicativeInterestRate
                         )}
+                      </strong>{" "}
+                      • Existing FOIR:{" "}
+                      <strong>
+                        {formatPercentage(
+                          previewResult.financialMetrics.existingFoirPercentage
+                        )}
+                      </strong>{" "}
+                      • Total FOIR:{" "}
+                      <strong>
+                        {formatPercentage(
+                          previewResult.financialMetrics.totalFoirPercentage
+                        )}
                       </strong>
                     </span>
                   </div>

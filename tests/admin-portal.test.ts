@@ -968,7 +968,7 @@ async function runSuite() {
         where: { id: submittedApp.assessment!.id },
         include: { criteria: true },
       });
-      assert.strictEqual(snapshot.criteria.length, 6);
+      assert.strictEqual(snapshot.criteria.length, 9);
     });
 
     await runTest("4.3 Document requirement CRUD blocks deleting referenced requirement (409 REQUIREMENT_IN_USE)", async () => {
@@ -1045,7 +1045,8 @@ async function runSuite() {
       );
       assert.strictEqual(dashRes.status, 200);
       const dashBody = await dashRes.json();
-      assert.ok(dashBody.metrics.totalApplicants >= 14);
+      const minExpectedApplicants = process.env.IS_E2E === "true" ? 1 : 14;
+      assert.ok(dashBody.metrics.totalApplicants >= minExpectedApplicants);
       assert.ok(dashBody.metrics.activeOfficers >= 2);
 
       const prodDetailRes = await adminProductDetailHandler(

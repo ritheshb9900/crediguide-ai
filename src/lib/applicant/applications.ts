@@ -8,7 +8,11 @@ import {
   ProfileCompletionInput,
 } from "@/lib/applicant/profile";
 import { isDocumentRequirementApplicable } from "@/lib/applicant/documents";
-import { calculateReducingBalanceEmi } from "@/services/eligibility/financial-math";
+import {
+  calculateExistingFoir,
+  calculateReducingBalanceEmi,
+  calculateTotalFoir,
+} from "@/services/eligibility/financial-math";
 import {
   ApplicantProfile,
   DeterministicAssessmentResponse,
@@ -591,6 +595,7 @@ export function serializeApplicantApplicationDetail(app: {
     eligibleAmount: Prisma.Decimal | number | string | null;
     indicativeInterestRate: Prisma.Decimal | number | string | null;
     indicativeEmi: Prisma.Decimal | number | string | null;
+    foir?: Prisma.Decimal | number | string | null;
     summary: string;
     disclaimer: string;
     createdAt: Date;
@@ -604,6 +609,10 @@ export function serializeApplicantApplicationDetail(app: {
       explanation: string;
       isMandatory: boolean;
     }>;
+  } | null;
+  applicant?: {
+    monthlyNetIncome?: Prisma.Decimal | number | string | null;
+    existingMonthlyEmi?: Prisma.Decimal | number | string | null;
   } | null;
   statusHistory: Array<{
     id: string;
@@ -678,32 +687,45 @@ export function serializeApplicantApplicationDetail(app: {
       .filter((d) => d.deletedAt === null)
       .map(serializeUploadedDocument),
     assessment: app.assessment
-      ? {
-          id: app.assessment.id,
-          status: app.assessment.status,
-          requestedAmount: toRequiredFinancialNumber(
-            app.assessment.requestedAmount,
-            "requestedAmount"
-          ),
-          requestedTenureMonths: app.assessment.requestedTenureMonths,
-          eligibleAmount: toFinancialNumber(app.assessment.eligibleAmount) ?? null,
-          indicativeInterestRate:
-            toFinancialNumber(app.assessment.indicativeInterestRate) ?? null,
-          indicativeEmi: toFinancialNumber(app.assessment.indicativeEmi) ?? null,
-          summary: app.assessment.summary,
-          disclaimer: app.assessment.disclaimer,
-          createdAt: app.assessment.createdAt.toISOString(),
-          criteria: app.assessment.criteria.map((c) => ({
-            id: c.id,
-            criterionName: c.criterionName,
-            criterionCategory: c.criterionCategory,
-            passed: c.passed,
-            actualValue: c.actualValue,
-            expectedValue: c.expectedValue,
-            explanation: c.explanation,
-            isMandatory: c.isMandatory,
-          })),
-        }
+      ? (() => {
+          const indicativeEmiValue =
+            toFinancialNumber(app.assessment.indicativeEmi) ?? null;
+          const resolvedFoir = resolvePersistedAssessmentFoir({
+            storedFoir: app.assessment.foir,
+            criteria: app.assessment.criteria,
+            applicant: app.applicant ?? null,
+            indicativeEmi: indicativeEmiValue,
+          });
+          return {
+            id: app.assessment.id,
+            status: app.assessment.status,
+            requestedAmount: toRequiredFinancialNumber(
+              app.assessment.requestedAmount,
+              "requestedAmount"
+            ),
+            requestedTenureMonths: app.assessment.requestedTenureMonths,
+            eligibleAmount: toFinancialNumber(app.assessment.eligibleAmount) ?? null,
+            indicativeInterestRate:
+              toFinancialNumber(app.assessment.indicativeInterestRate) ?? null,
+            indicativeEmi: indicativeEmiValue,
+            foir: resolvedFoir.existingFoirPercentage,
+            existingFoirPercentage: resolvedFoir.existingFoirPercentage,
+            totalFoirPercentage: resolvedFoir.totalFoirPercentage,
+            summary: app.assessment.summary,
+            disclaimer: app.assessment.disclaimer,
+            createdAt: app.assessment.createdAt.toISOString(),
+            criteria: app.assessment.criteria.map((c) => ({
+              id: c.id,
+              criterionName: c.criterionName,
+              criterionCategory: c.criterionCategory,
+              passed: c.passed,
+              actualValue: c.actualValue,
+              expectedValue: c.expectedValue,
+              explanation: c.explanation,
+              isMandatory: c.isMandatory,
+            })),
+          };
+        })()
       : null,
     statusHistory: app.statusHistory.map((h) => ({
       id: h.id,
@@ -735,27 +757,147 @@ export function formatEligibilityPreviewPayload(
 }
 
 /**
- * Maximum representable ratio value for EligibilityAssessment.foir (Decimal(5, 2)).
+ * Maximum representable FOIR percentage in EligibilityAssessment.foir (Decimal(5, 2)).
  */
-export const MAX_PERSISTABLE_FOIR_RATIO = 999.99;
+export const MAX_PERSISTABLE_FOIR_PERCENT = 999.99;
 
 /**
- * Converts a deterministic existing FOIR percentage to a Decimal(5, 2)-compatible ratio
- * without silently clamping or distorting values. Returns null when invalid or out of range.
+ * @deprecated Use MAX_PERSISTABLE_FOIR_PERCENT. Kept for backward compatibility.
  */
-export function parsePersistableFoirRatio(
+export const MAX_PERSISTABLE_FOIR_RATIO = MAX_PERSISTABLE_FOIR_PERCENT;
+
+/**
+ * Canonical FOIR persistence helper: validates and rounds an existing FOIR percentage
+ * (e.g., 8.33 for 8.33%, 0.40 for 0.40%) directly for Decimal(5, 2) storage [0, 999.99]
+ * without dividing by 100 or silently clamping out-of-range values.
+ */
+export function parsePersistableFoirPercentage(
   existingFoirPercentage: number
 ): number | null {
   if (!Number.isFinite(existingFoirPercentage) || existingFoirPercentage < 0) {
     return null;
   }
-  const roundedRatio = Number((existingFoirPercentage / 100).toFixed(2));
+  const roundedPercent = Number(existingFoirPercentage.toFixed(2));
   if (
-    !Number.isFinite(roundedRatio) ||
-    roundedRatio < 0 ||
-    roundedRatio > MAX_PERSISTABLE_FOIR_RATIO
+    !Number.isFinite(roundedPercent) ||
+    roundedPercent < 0 ||
+    roundedPercent > MAX_PERSISTABLE_FOIR_PERCENT
   ) {
     return null;
   }
-  return roundedRatio;
+  return roundedPercent;
+}
+
+/**
+ * Alias preserving compatibility with Phase 4C callers. Canonical persisted unit is percentage.
+ */
+export function parsePersistableFoirRatio(
+  existingFoirPercentage: number
+): number | null {
+  return parsePersistableFoirPercentage(existingFoirPercentage);
+}
+
+function extractLeadingPercentage(text: string): number | null {
+  const match = text.match(/(-?\d+(?:\.\d+)?)\s*%/);
+  if (!match) return null;
+  const val = Number(match[1]);
+  return Number.isFinite(val) ? val : null;
+}
+
+export interface PersistedFoirResolutionInput {
+  storedFoir: Prisma.Decimal | number | string | null | undefined;
+  criteria?: Array<{ criterionName: string; actualValue: string }>;
+  applicant?: {
+    monthlyNetIncome?: Prisma.Decimal | number | string | null;
+    existingMonthlyEmi?: Prisma.Decimal | number | string | null;
+  } | null;
+  indicativeEmi?: number | null;
+}
+
+export interface ResolvedPersistedFoir {
+  existingFoirPercentage: number | null;
+  totalFoirPercentage: number | null;
+  isLegacyRatioRecord: boolean;
+}
+
+/**
+ * Resolves persisted EligibilityAssessment.foir into canonical percentages while preserving
+ * backward compatibility with pre-Phase 5B legacy ratio-formatted rows (e.g. 0.08 -> 8.33%).
+ * Avoids blindly multiplying small canonical percentages (like 0.40%) by 100.
+ */
+export function resolvePersistedAssessmentFoir(
+  input: PersistedFoirResolutionInput
+): ResolvedPersistedFoir {
+  const storedNum = toFinancialNumber(input.storedFoir) ?? null;
+
+  let criteriaExistingPct: number | null = null;
+  let criteriaTotalPct: number | null = null;
+
+  if (Array.isArray(input.criteria)) {
+    for (const c of input.criteria) {
+      const lower = c.criterionName.toLowerCase();
+      if (!lower.includes("foir")) continue;
+      const pct = extractLeadingPercentage(c.actualValue);
+      if (pct === null) continue;
+      if (lower.includes("total")) {
+        criteriaTotalPct = pct;
+      } else {
+        criteriaExistingPct = pct;
+      }
+    }
+  }
+
+  const incomeNum = toFinancialNumber(input.applicant?.monthlyNetIncome) ?? null;
+  const existingEmiNum = toFinancialNumber(input.applicant?.existingMonthlyEmi) ?? null;
+  const financialExistingPct =
+    incomeNum !== null && incomeNum > 0 && existingEmiNum !== null && existingEmiNum >= 0
+      ? calculateExistingFoir(existingEmiNum, incomeNum)
+      : null;
+
+  const referencePct = criteriaExistingPct ?? financialExistingPct;
+
+  let existingFoirPercentage: number | null = null;
+  let isLegacyRatioRecord = false;
+
+  if (storedNum === null) {
+    existingFoirPercentage = referencePct;
+  } else if (referencePct !== null) {
+    if (Math.abs(storedNum - referencePct) <= 0.02) {
+      existingFoirPercentage = Number(storedNum.toFixed(2));
+    } else if (
+      storedNum <= 10 &&
+      Math.abs(storedNum * 100 - referencePct) <= 1.0
+    ) {
+      isLegacyRatioRecord = true;
+      // Prefer exact reference percentage (recovers lost sub-1% precision like 0.08 -> 8.33%)
+      existingFoirPercentage = Number(referencePct.toFixed(2));
+    } else {
+      existingFoirPercentage = Number(storedNum.toFixed(2));
+    }
+  } else {
+    existingFoirPercentage = Number(storedNum.toFixed(2));
+  }
+
+  let totalFoirPercentage: number | null = criteriaTotalPct;
+  if (
+    totalFoirPercentage === null &&
+    incomeNum !== null &&
+    incomeNum > 0 &&
+    existingEmiNum !== null &&
+    input.indicativeEmi !== null &&
+    input.indicativeEmi !== undefined &&
+    Number.isFinite(input.indicativeEmi)
+  ) {
+    totalFoirPercentage = calculateTotalFoir(
+      existingEmiNum,
+      input.indicativeEmi,
+      incomeNum
+    );
+  }
+
+  return {
+    existingFoirPercentage,
+    totalFoirPercentage,
+    isLegacyRatioRecord,
+  };
 }

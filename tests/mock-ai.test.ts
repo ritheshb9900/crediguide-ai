@@ -173,6 +173,7 @@ async function runStage3ATests() {
       employmentType: "Salaried",
       monthlyNetIncome: 60000,
       existingMonthlyEmi: 5000,
+      creditScore: 750,
     },
     requestedAmount: 800000,
     requestedTenureMonths: 60,
@@ -180,7 +181,7 @@ async function runStage3ATests() {
   });
   console.log("Stage 2 Status:", stage2Assessment.status);
   console.log("Stage 2 Proposed EMI:", stage2Assessment.financialMetrics.proposedMonthlyEmi);
-  if (stage2Assessment.status === "ELIGIBLE" && stage2Assessment.criteria.length === 6) {
+  if (stage2Assessment.status === "ELIGIBLE" && stage2Assessment.criteria.length === 9) {
     console.log("✅ Passed: Stage 2 engine remains 100% functional and independent\n");
     passedCount++;
   } else {

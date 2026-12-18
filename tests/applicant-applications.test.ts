@@ -14,8 +14,9 @@ import {
   canTransitionApplicationStatus,
   CreateApplicationSchema,
   generateApplicationNumber,
-  MAX_PERSISTABLE_FOIR_RATIO,
-  parsePersistableFoirRatio,
+  MAX_PERSISTABLE_FOIR_PERCENT,
+  parsePersistableFoirPercentage,
+  resolvePersistedAssessmentFoir,
   UpdateApplicationSchema,
 } from "../src/lib/applicant/applications";
 import {
@@ -309,19 +310,56 @@ async function runSuite() {
       assert.strictEqual(sanitized.safeField, "ok");
     });
 
-    await runTest("1.6 parsePersistableFoirRatio preserves valid ratios and rejects Decimal(5,2) overflows", () => {
-      assert.strictEqual(MAX_PERSISTABLE_FOIR_RATIO, 999.99);
-      assert.strictEqual(parsePersistableFoirRatio(0), 0);
-      assert.strictEqual(parsePersistableFoirRatio(8.33), 0.08);
-      assert.strictEqual(parsePersistableFoirRatio(50), 0.5);
-      assert.strictEqual(parsePersistableFoirRatio(99999), 999.99);
+    await runTest("1.6 parsePersistableFoirPercentage preserves percentage precision (8.33, 0.40) and rejects overflows, with legacy compatibility", () => {
+      assert.strictEqual(MAX_PERSISTABLE_FOIR_PERCENT, 999.99);
+      assert.strictEqual(parsePersistableFoirPercentage(0), 0);
+      assert.strictEqual(parsePersistableFoirPercentage(0.4), 0.4);
+      assert.strictEqual(parsePersistableFoirPercentage(8.33), 8.33);
+      assert.strictEqual(parsePersistableFoirPercentage(50), 50);
+      assert.strictEqual(parsePersistableFoirPercentage(999.99), 999.99);
 
       // Overflow & non-finite / negative values must fail cleanly without clamping
-      assert.strictEqual(parsePersistableFoirRatio(99999.9), null);
-      assert.strictEqual(parsePersistableFoirRatio(100000), null);
-      assert.strictEqual(parsePersistableFoirRatio(-5), null);
-      assert.strictEqual(parsePersistableFoirRatio(Number.NaN), null);
-      assert.strictEqual(parsePersistableFoirRatio(Number.POSITIVE_INFINITY), null);
+      assert.strictEqual(parsePersistableFoirPercentage(1000), null);
+      assert.strictEqual(parsePersistableFoirPercentage(1000.01), null);
+      assert.strictEqual(parsePersistableFoirPercentage(-5), null);
+      assert.strictEqual(parsePersistableFoirPercentage(Number.NaN), null);
+      assert.strictEqual(parsePersistableFoirPercentage(Number.POSITIVE_INFINITY), null);
+
+      // Backward compatibility for legacy ratio-formatted rows vs canonical percentages
+      const canonicalSmall = resolvePersistedAssessmentFoir({
+        storedFoir: new Prisma.Decimal("0.40"),
+        criteria: [
+          {
+            criterionName: "Existing Debt Burden (Existing FOIR)",
+            actualValue: "0.40% (₹400 / month)",
+          },
+          {
+            criterionName: "Total Proposed Debt Burden (Total FOIR)",
+            actualValue: "21.50% (₹21,500 / month)",
+          },
+        ],
+      });
+      assert.strictEqual(canonicalSmall.existingFoirPercentage, 0.4);
+      assert.strictEqual(canonicalSmall.totalFoirPercentage, 21.5);
+      assert.strictEqual(canonicalSmall.isLegacyRatioRecord, false);
+
+      const legacyRatio = resolvePersistedAssessmentFoir({
+        storedFoir: new Prisma.Decimal("0.08"),
+        criteria: [
+          {
+            criterionName: "Existing FOIR (Configurable Demonstration Rule)",
+            actualValue: "8.33% (₹5,000 / month)",
+          },
+        ],
+        applicant: {
+          monthlyNetIncome: new Prisma.Decimal("60000.00"),
+          existingMonthlyEmi: new Prisma.Decimal("5000.00"),
+        },
+        indicativeEmi: 17195.12,
+      });
+      assert.strictEqual(legacyRatio.existingFoirPercentage, 8.33);
+      assert.strictEqual(legacyRatio.totalFoirPercentage, 36.99);
+      assert.strictEqual(legacyRatio.isLegacyRatioRecord, true);
     });
 
     // =========================================================================
@@ -992,7 +1030,7 @@ async function runSuite() {
       assert.strictEqual(body.preview.isPreview, true);
       assert.strictEqual(body.preview.isFormalApproval, false);
       assert.strictEqual(body.preview.status, "ELIGIBLE");
-      assert.strictEqual(body.preview.criteria.length, 6);
+      assert.strictEqual(body.preview.criteria.length, 9);
 
       const afterAssessments = await prisma.eligibilityAssessment.count({
         where: { applicantId: applicantA.id },
@@ -1208,7 +1246,25 @@ async function runSuite() {
       assert.strictEqual(submittedApp.status, ApplicationStatus.SUBMITTED);
       assert.ok(submittedApp.assessmentId, "LoanApplication.assessmentId must be linked");
       assert.ok(submittedApp.assessment, "EligibilityAssessment must be persisted");
-      assert.strictEqual(submittedApp.assessment.criteria.length, 6);
+      assert.strictEqual(submittedApp.assessment.criteria.length, 9);
+      // Verify FOIR percentage stored accurately (10,000 / 95,000 = 10.53%)
+      assert.strictEqual(Number(submittedApp.assessment.foir), 10.53);
+      // Verify capacity & product limit criteria are NOT mapped to MIN_CREDIT_SCORE
+      const capCrit = submittedApp.assessment.criteria.find((c) =>
+        c.criterionName.includes("Borrowing Capacity")
+      );
+      const limitCrit = submittedApp.assessment.criteria.find((c) =>
+        c.criterionName.includes("Product Limits")
+      );
+      const scoreCrit = submittedApp.assessment.criteria.find((c) =>
+        c.criterionName.includes("Credit Score Requirement")
+      );
+      assert.strictEqual(capCrit?.ruleId, null);
+      assert.strictEqual(capCrit?.criterionCategory, "CAPACITY");
+      assert.strictEqual(limitCrit?.ruleId, null);
+      assert.strictEqual(limitCrit?.criterionCategory, "LOAN_AMOUNT");
+      assert.ok(scoreCrit?.ruleId, "Credit Score Requirement maps to MIN_CREDIT_SCORE ruleId");
+      assert.strictEqual(scoreCrit?.criterionCategory, "CREDIT_SCORE");
       assert.strictEqual(submittedApp.statusHistory.length, 1);
       assert.strictEqual(submittedApp.statusHistory[0].fromStatus, ApplicationStatus.DRAFT);
       assert.strictEqual(submittedApp.statusHistory[0].toStatus, ApplicationStatus.SUBMITTED);
@@ -1418,7 +1474,7 @@ async function runSuite() {
           employerName: "Test Corp",
           workExperienceYears: 5,
           monthlyNetIncome: new Prisma.Decimal("1000.00"),
-          existingMonthlyEmi: new Prisma.Decimal("1000000.00"), // 100,000% -> 1000.00 ratio (> 999.99)
+          existingMonthlyEmi: new Prisma.Decimal("10000.00"), // 1000.00% (> 999.99% Decimal(5,2) ceiling)
           creditScore: 760,
           city: "Pune",
           state: "Maharashtra",
@@ -1498,10 +1554,10 @@ async function runSuite() {
       });
       assert.strictEqual(draftAfterOverflow.status, ApplicationStatus.DRAFT);
 
-      // Update EMI to representable boundary (999.99 ratio = 99999% existing FOIR)
+      // Update EMI to representable percentage boundary (999.99% existing FOIR)
       await prisma.applicant.update({
         where: { id: applicantFoir.id },
-        data: { existingMonthlyEmi: new Prisma.Decimal("999990.00") },
+        data: { existingMonthlyEmi: new Prisma.Decimal("9999.90") },
       });
 
       const boundaryRes = await submitApplicationHandler(

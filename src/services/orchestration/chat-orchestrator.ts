@@ -83,7 +83,8 @@ export async function orchestrateChatAssessment(
   if (assessment.status === "ELIGIBLE") {
     explanationMessage = `Preliminary Assessment Complete: ELIGIBLE. Based on your declared monthly income of ₹${profile.monthlyNetIncome?.toLocaleString("en-IN")} and existing EMI of ₹${profile.existingMonthlyEmi?.toLocaleString("en-IN")}, your estimated monthly EMI for ₹${profile.requestedAmount?.toLocaleString("en-IN")} over ${profile.requestedTenureMonths} months is ₹${assessment.financialMetrics.proposedMonthlyEmi.toLocaleString("en-IN")} (Total FOIR: ${assessment.financialMetrics.totalFoirPercentage.toFixed(2)}%). Complete applicable KYC verification with the lender. Proceed to lender verification and formal underwriting.`;
   } else if (assessment.status === "CONDITIONAL") {
-    explanationMessage = `Preliminary Assessment Complete: CONDITIONAL. ${assessment.reasons.join(" ")} You may proceed with an adjusted conditional loan amount up to ₹${assessment.financialMetrics.maxEligibleAmount.toLocaleString("en-IN")}. Complete applicable KYC verification with the lender.`;
+    const primaryNextStep = assessment.nextSteps[0] ?? "Complete applicable KYC verification with the lender.";
+    explanationMessage = `Preliminary Assessment Complete: CONDITIONAL. ${assessment.reasons.join(" ")} ${primaryNextStep} Complete applicable KYC verification with the lender.`;
   } else {
     explanationMessage = `Preliminary Assessment Complete: NOT ELIGIBLE. ${assessment.reasons.join(" ")} Review the criteria breakdown and next steps below.`;
   }

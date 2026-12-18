@@ -221,13 +221,16 @@ async function runPhase3Tests() {
       documents: prodDocs,
     });
 
-    assert(res.criteria.length === 6, `${prod.productCode}: criteria.length is strictly 6`);
+    assert(res.criteria.length === 9, `${prod.productCode}: criteria.length is strictly 9 (separated criteria)`);
     assert(res.criteria[0].criterion === "Applicant Age Range", `${prod.productCode}: Criterion 1 title matches`);
     assert(res.criteria[1].criterion === "Minimum Monthly Income", `${prod.productCode}: Criterion 2 title matches`);
-    assert(res.criteria[2].criterion === "Existing FOIR (Configurable Demonstration Rule)", `${prod.productCode}: Criterion 3 title matches`);
-    assert(res.criteria[3].criterion === "Loan Tenure Range", `${prod.productCode}: Criterion 4 title matches`);
-    assert(res.criteria[4].criterion === "Eligible Employment Type", `${prod.productCode}: Criterion 5 title matches`);
-    assert(res.criteria[5].criterion === "Requested Loan Amount & Repayment Capacity", `${prod.productCode}: Criterion 6 title matches`);
+    assert(res.criteria[2].criterion === "Existing Debt Burden (Existing FOIR)", `${prod.productCode}: Criterion 3 title matches`);
+    assert(res.criteria[3].criterion === "Total Proposed Debt Burden (Total FOIR)", `${prod.productCode}: Criterion 4 title matches`);
+    assert(res.criteria[4].criterion === "Loan Tenure Range", `${prod.productCode}: Criterion 5 title matches`);
+    assert(res.criteria[5].criterion === "Eligible Employment Type", `${prod.productCode}: Criterion 6 title matches`);
+    assert(res.criteria[6].criterion === "Credit Score Requirement", `${prod.productCode}: Criterion 7 title matches`);
+    assert(res.criteria[7].criterion === "Requested Loan Amount (Product Limits)", `${prod.productCode}: Criterion 8 title matches`);
+    assert(res.criteria[8].criterion === "Repayment & Borrowing Capacity", `${prod.productCode}: Criterion 9 title matches`);
   }
 
   // ===========================================================================
@@ -390,6 +393,7 @@ async function runPhase3Tests() {
     documents: SYNTHETIC_DOCUMENTS.filter((d) => d.productId === standard.id),
   });
 
+  assert(missingScoreRes.status === "CONDITIONAL", "Missing credit score makes eligibility CONDITIONAL instead of ELIGIBLE");
   assert(missingScoreRes.requiresMoreInformation === true, "Missing credit score flags requiresMoreInformation = true");
   assert(
     Boolean(missingScoreRes.missingInformation?.some((m) => m.includes("Credit bureau score"))),

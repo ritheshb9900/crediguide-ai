@@ -10,6 +10,7 @@ import {
 import {
   canTransitionApplicationStatus,
   resolveApplicantAge,
+  resolvePersistedAssessmentFoir,
 } from "@/lib/applicant/applications";
 import { toFinancialNumber, toRequiredFinancialNumber } from "@/lib/financial";
 import { calculateReducingBalanceEmi } from "@/services/eligibility/financial-math";
@@ -276,6 +277,7 @@ export interface OfficerQueueRecord {
     employmentType: string;
     creditScore: number | null;
     monthlyNetIncome: Prisma.Decimal;
+    existingMonthlyEmi?: Prisma.Decimal;
   };
   product: {
     id: string;
@@ -287,6 +289,11 @@ export interface OfficerQueueRecord {
     status: string;
     riskTier: string | null;
     foir: Prisma.Decimal | null;
+    indicativeEmi?: Prisma.Decimal | null;
+    criteria?: Array<{
+      criterionName: string;
+      actualValue: string;
+    }>;
   } | null;
   documents: Array<{
     id: string;
@@ -337,11 +344,21 @@ export function serializeOfficerQueueItem(app: OfficerQueueRecord) {
       name: app.product.name,
     },
     assessmentSummary: app.assessment
-      ? {
-          status: app.assessment.status,
-          riskTier: app.assessment.riskTier,
-          foir: toFinancialNumber(app.assessment.foir) ?? null,
-        }
+      ? (() => {
+          const resolvedFoir = resolvePersistedAssessmentFoir({
+            storedFoir: app.assessment.foir,
+            criteria: app.assessment.criteria,
+            applicant: app.applicant,
+            indicativeEmi: toFinancialNumber(app.assessment.indicativeEmi) ?? null,
+          });
+          return {
+            status: app.assessment.status,
+            riskTier: app.assessment.riskTier,
+            foir: resolvedFoir.existingFoirPercentage,
+            existingFoirPercentage: resolvedFoir.existingFoirPercentage,
+            totalFoirPercentage: resolvedFoir.totalFoirPercentage,
+          };
+        })()
       : null,
     documentSummary: {
       total: app.documents.length,
@@ -607,36 +624,48 @@ export function serializeOfficerApplicationDetail(app: OfficerDetailRecord) {
       uploadedAt: doc.uploadedAt.toISOString(),
     })),
     assessment: app.assessment
-      ? {
-          id: app.assessment.id,
-          status: app.assessment.status,
-          requestedAmount: toRequiredFinancialNumber(
-            app.assessment.requestedAmount,
-            "requestedAmount"
-          ),
-          requestedTenureMonths: app.assessment.requestedTenureMonths,
-          eligibleAmount: toFinancialNumber(app.assessment.eligibleAmount) ?? null,
-          indicativeInterestRate:
-            toFinancialNumber(app.assessment.indicativeInterestRate) ?? null,
-          indicativeEmi: toFinancialNumber(app.assessment.indicativeEmi) ?? null,
-          foir: toFinancialNumber(app.assessment.foir) ?? null,
-          confidenceScore: app.assessment.confidenceScore,
-          riskTier: app.assessment.riskTier,
-          summary: app.assessment.summary,
-          disclaimer: app.assessment.disclaimer,
-          source: app.assessment.source,
-          createdAt: app.assessment.createdAt.toISOString(),
-          criteria: app.assessment.criteria.map((c) => ({
-            id: c.id,
-            criterionName: c.criterionName,
-            criterionCategory: c.criterionCategory,
-            passed: c.passed,
-            actualValue: c.actualValue,
-            expectedValue: c.expectedValue,
-            explanation: c.explanation,
-            isMandatory: c.isMandatory,
-          })),
-        }
+      ? (() => {
+          const indicativeEmiValue =
+            toFinancialNumber(app.assessment.indicativeEmi) ?? null;
+          const resolvedFoir = resolvePersistedAssessmentFoir({
+            storedFoir: app.assessment.foir,
+            criteria: app.assessment.criteria,
+            applicant: app.applicant,
+            indicativeEmi: indicativeEmiValue,
+          });
+          return {
+            id: app.assessment.id,
+            status: app.assessment.status,
+            requestedAmount: toRequiredFinancialNumber(
+              app.assessment.requestedAmount,
+              "requestedAmount"
+            ),
+            requestedTenureMonths: app.assessment.requestedTenureMonths,
+            eligibleAmount: toFinancialNumber(app.assessment.eligibleAmount) ?? null,
+            indicativeInterestRate:
+              toFinancialNumber(app.assessment.indicativeInterestRate) ?? null,
+            indicativeEmi: indicativeEmiValue,
+            foir: resolvedFoir.existingFoirPercentage,
+            existingFoirPercentage: resolvedFoir.existingFoirPercentage,
+            totalFoirPercentage: resolvedFoir.totalFoirPercentage,
+            confidenceScore: app.assessment.confidenceScore,
+            riskTier: app.assessment.riskTier,
+            summary: app.assessment.summary,
+            disclaimer: app.assessment.disclaimer,
+            source: app.assessment.source,
+            createdAt: app.assessment.createdAt.toISOString(),
+            criteria: app.assessment.criteria.map((c) => ({
+              id: c.id,
+              criterionName: c.criterionName,
+              criterionCategory: c.criterionCategory,
+              passed: c.passed,
+              actualValue: c.actualValue,
+              expectedValue: c.expectedValue,
+              explanation: c.explanation,
+              isMandatory: c.isMandatory,
+            })),
+          };
+        })()
       : null,
     reviews: app.reviews.map((rev) => ({
       id: rev.id,

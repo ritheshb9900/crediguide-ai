@@ -5,6 +5,13 @@ import {
   isPrismaDecimal,
   InvalidFinancialValueError,
 } from "@/lib/financial";
+import {
+  calculateAvailableMonthlyHeadroom,
+  calculateExistingFoir,
+  calculateMaxEligibleLoanAmount,
+  calculateReducingBalanceEmi,
+  calculateTotalFoir,
+} from "@/services/eligibility/financial-math";
 
 console.log("================================================================================");
 console.log("💰 CrediGuide AI - Financial Precision & Boundary Conversion Test Suite");
@@ -150,6 +157,64 @@ try {
   threwOnRequiredUndefined = e instanceof InvalidFinancialValueError;
 }
 assert(threwOnRequiredUndefined, "toRequiredFinancialNumber rejects undefined for mandatory field");
+
+// -----------------------------------------------------------------------------
+// Test 7: Financial Math Boundaries (0% Rate, Non-Finite, Negative, Capacity Flooring)
+// -----------------------------------------------------------------------------
+console.log("\n▶ TEST 7: Financial Math Boundaries & Borrowing Capacity");
+
+assert(
+  calculateReducingBalanceEmi(120000, 0, 12) === 10000,
+  "0% interest EMI calculates principal / tenure exactly"
+);
+assert(
+  calculateReducingBalanceEmi(100000, -5, 12) === 0,
+  "Negative interest rate safely returns 0 instead of 0% installment"
+);
+assert(
+  calculateReducingBalanceEmi(100000, Number.NaN, 12) === 0,
+  "NaN interest rate safely returns 0"
+);
+assert(
+  calculateReducingBalanceEmi(100000, Number.POSITIVE_INFINITY, 12) === 0,
+  "Infinity interest rate safely returns 0"
+);
+assert(
+  calculateExistingFoir(5000, 60000) === 8.33,
+  "Existing FOIR preserves 8.33 percentage precision"
+);
+assert(
+  calculateExistingFoir(400, 100000) === 0.4,
+  "Existing FOIR preserves sub-1% precision (0.40%)"
+);
+assert(
+  calculateTotalFoir(5000, 17195.12, 60000) === 36.99,
+  "Total FOIR combines existing and proposed EMI accurately"
+);
+assert(
+  calculateAvailableMonthlyHeadroom(60000, 35000, 50) === 0,
+  "Negative headroom clamps to 0"
+);
+assert(
+  calculateAvailableMonthlyHeadroom(Number.NaN, 0, 50) === 0,
+  "Non-finite income headroom returns 0"
+);
+assert(
+  calculateMaxEligibleLoanAmount(60000, 0, 50, 0, 12) === 360000,
+  "0% capacity calculates headroom * tenure floored to ₹5,000"
+);
+assert(
+  calculateMaxEligibleLoanAmount(60000, 0, 50, -3, 12) === 0,
+  "Negative interest rate borrowing capacity returns 0"
+);
+assert(
+  calculateMaxEligibleLoanAmount(60000, 0, 50, 10.5, 12, 0) === 0,
+  "Zero productMaxAmount safely caps borrowing capacity to 0"
+);
+assert(
+  calculateMaxEligibleLoanAmount(10000, 4800, 50, 10.5, 12) === 0,
+  "Sub-₹5,000 borrowable capacity floors down to ₹0"
+);
 
 console.log("\n================================================================================");
 console.log(`🏁 FINANCIAL TEST SUMMARY: ${totalPassed}/${totalTests} Tests Passed (100%)`);

@@ -93,6 +93,8 @@ interface OfficerApplicationDetail {
     indicativeInterestRate: number | null;
     indicativeEmi: number | null;
     foir: number | null;
+    existingFoirPercentage?: number | null;
+    totalFoirPercentage?: number | null;
     riskTier: string | null;
     summary: string;
     disclaimer: string;
@@ -455,7 +457,7 @@ export default function OfficerApplicationWorkspacePage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
                 <span className="text-slate-500 block">Eligible Capacity</span>
                 <span className="font-bold text-slate-900 dark:text-white">
@@ -465,10 +467,24 @@ export default function OfficerApplicationWorkspacePage() {
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <span className="text-slate-500 block">Existing FOIR Ratio</span>
+                <span className="text-slate-500 block">Existing FOIR</span>
                 <span className="font-bold text-slate-900 dark:text-white">
-                  {application.assessment.foir !== null
-                    ? `${(application.assessment.foir * 100).toFixed(2)}% (${application.assessment.foir.toFixed(2)})`
+                  {(() => {
+                    const existingFoir =
+                      application.assessment.existingFoirPercentage ??
+                      application.assessment.foir;
+                    return existingFoir !== null && existingFoir !== undefined
+                      ? formatPercentage(existingFoir)
+                      : "—";
+                  })()}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <span className="text-slate-500 block">Total Proposed FOIR</span>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {application.assessment.totalFoirPercentage !== null &&
+                  application.assessment.totalFoirPercentage !== undefined
+                    ? formatPercentage(application.assessment.totalFoirPercentage)
                     : "—"}
                 </span>
               </div>

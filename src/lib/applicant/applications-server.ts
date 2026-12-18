@@ -14,7 +14,7 @@ import {
   checkApplicationSubmissionReadiness,
   formatEligibilityPreviewPayload,
   generateApplicationNumber,
-  parsePersistableFoirRatio,
+  parsePersistableFoirPercentage,
   serializeApplicantApplicationDetail,
   serializeUploadedDocument,
   toEngineApplicantProfile,
@@ -91,6 +91,12 @@ export class ApplicationServiceError extends Error {
 }
 
 export const APPLICATION_DETAIL_INCLUDE = {
+  applicant: {
+    select: {
+      monthlyNetIncome: true,
+      existingMonthlyEmi: true,
+    },
+  },
   product: {
     include: {
       documentRequirements: {
@@ -192,9 +198,21 @@ function mapCriterionToRuleMeta(
   } else if (lower.includes("employment")) {
     targetCode = "EMPLOYMENT_TYPE";
     fallbackCategory = "EMPLOYMENT";
-  } else if (lower.includes("credit") || lower.includes("capacity")) {
+  } else if (lower.includes("credit score")) {
     targetCode = "MIN_CREDIT_SCORE";
-    fallbackCategory = "CAPACITY_AND_CREDIT";
+    fallbackCategory = "CREDIT_SCORE";
+  } else if (lower.includes("requested loan amount") || lower.includes("product limit")) {
+    // Product amount bounds are structural product limits, never MIN_CREDIT_SCORE
+    return {
+      ruleId: null,
+      category: "LOAN_AMOUNT",
+    };
+  } else if (lower.includes("borrowing capacity") || lower.includes("repayment")) {
+    // Capacity is derived mathematically from income, rate, tenure, and MAX_FOIR; never MIN_CREDIT_SCORE
+    return {
+      ruleId: null,
+      category: "CAPACITY",
+    };
   }
 
   const matched = targetCode
@@ -807,14 +825,14 @@ export async function submitLoanApplication(params: {
       documents: docsData,
     });
 
-    const foirRatio = parsePersistableFoirRatio(
+    const foirPercent = parsePersistableFoirPercentage(
       evaluation.financialMetrics.existingFoirPercentage
     );
-    if (foirRatio === null) {
+    if (foirPercent === null) {
       throw new ApplicationServiceError(
         400,
         "FOIR_OUT_OF_RANGE",
-        "Your existing monthly EMI relative to monthly net income produces an unrepresentable FOIR ratio (exceeds 999.99). Please verify your borrower profile income and EMI amounts before submitting."
+        "Your existing monthly EMI relative to monthly net income produces an unrepresentable FOIR percentage (exceeds 999.99%). Please verify your borrower profile income and EMI amounts before submitting."
       );
     }
     const riskTier =
@@ -841,7 +859,7 @@ export async function submitLoanApplication(params: {
         indicativeEmi: new Prisma.Decimal(
           evaluation.financialMetrics.proposedMonthlyEmi.toFixed(2)
         ),
-        foir: new Prisma.Decimal(foirRatio.toFixed(2)),
+        foir: new Prisma.Decimal(foirPercent.toFixed(2)),
         confidenceScore: 1.0,
         riskTier,
         summary: evaluation.reasons.join(" "),

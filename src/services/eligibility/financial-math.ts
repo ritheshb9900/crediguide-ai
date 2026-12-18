@@ -23,8 +23,17 @@ export function calculateReducingBalanceEmi(
   annualRatePercent: number,
   tenureMonths: number
 ): number {
-  if (principal <= 0 || tenureMonths <= 0) return 0;
-  if (annualRatePercent <= 0) {
+  if (
+    !Number.isFinite(principal) ||
+    !Number.isFinite(annualRatePercent) ||
+    !Number.isFinite(tenureMonths) ||
+    principal <= 0 ||
+    tenureMonths <= 0 ||
+    annualRatePercent < 0
+  ) {
+    return 0;
+  }
+  if (annualRatePercent === 0) {
     return Math.round((principal / tenureMonths) * 100) / 100;
   }
 
@@ -32,6 +41,9 @@ export function calculateReducingBalanceEmi(
   const factor = Math.pow(1 + monthlyRate, tenureMonths);
   const emi = (principal * monthlyRate * factor) / (factor - 1);
 
+  if (!Number.isFinite(emi)) {
+    return 0;
+  }
   return Math.round(emi * 100) / 100;
 }
 
@@ -47,10 +59,11 @@ export function calculateExistingFoir(
   existingMonthlyEmi: number,
   monthlyNetIncome: number
 ): number {
-  if (monthlyNetIncome <= 0) return 100;
-  if (existingMonthlyEmi <= 0) return 0;
+  if (!Number.isFinite(monthlyNetIncome) || monthlyNetIncome <= 0) return 100;
+  if (!Number.isFinite(existingMonthlyEmi) || existingMonthlyEmi <= 0) return 0;
 
   const foir = (existingMonthlyEmi / monthlyNetIncome) * 100;
+  if (!Number.isFinite(foir)) return 100;
   return Math.round(foir * 100) / 100;
 }
 
@@ -64,9 +77,14 @@ export function calculateTotalFoir(
   proposedMonthlyEmi: number,
   monthlyNetIncome: number
 ): number {
-  if (monthlyNetIncome <= 0) return 100;
-  const totalEmi = Math.max(0, existingMonthlyEmi) + Math.max(0, proposedMonthlyEmi);
+  if (!Number.isFinite(monthlyNetIncome) || monthlyNetIncome <= 0) return 100;
+  const safeExisting =
+    Number.isFinite(existingMonthlyEmi) && existingMonthlyEmi > 0 ? existingMonthlyEmi : 0;
+  const safeProposed =
+    Number.isFinite(proposedMonthlyEmi) && proposedMonthlyEmi > 0 ? proposedMonthlyEmi : 0;
+  const totalEmi = safeExisting + safeProposed;
   const totalFoir = (totalEmi / monthlyNetIncome) * 100;
+  if (!Number.isFinite(totalFoir)) return 100;
   return Math.round(totalFoir * 100) / 100;
 }
 
@@ -80,9 +98,19 @@ export function calculateAvailableMonthlyHeadroom(
   existingMonthlyEmi: number,
   maxFoirPercent: number = 50
 ): number {
-  if (monthlyNetIncome <= 0) return 0;
+  if (
+    !Number.isFinite(monthlyNetIncome) ||
+    monthlyNetIncome <= 0 ||
+    !Number.isFinite(maxFoirPercent) ||
+    maxFoirPercent <= 0
+  ) {
+    return 0;
+  }
+  const safeExisting =
+    Number.isFinite(existingMonthlyEmi) && existingMonthlyEmi > 0 ? existingMonthlyEmi : 0;
   const maxAllowableTotalEmi = monthlyNetIncome * (maxFoirPercent / 100);
-  const headroom = maxAllowableTotalEmi - Math.max(0, existingMonthlyEmi);
+  const headroom = maxAllowableTotalEmi - safeExisting;
+  if (!Number.isFinite(headroom)) return 0;
   return Math.max(0, Math.round(headroom * 100) / 100);
 }
 
@@ -92,7 +120,7 @@ export function calculateAvailableMonthlyHeadroom(
  * 
  *   PV = Headroom * [(1 + r)^N - 1] / [r * (1 + r)^N]
  * 
- * Capped by product upper limit if provided, and rounded down to nearest thousand.
+ * Capped by product upper limit if provided, and rounded down to nearest ₹5,000.
  */
 export function calculateMaxEligibleLoanAmount(
   monthlyNetIncome: number,
@@ -102,17 +130,26 @@ export function calculateMaxEligibleLoanAmount(
   tenureMonths: number,
   productMaxAmount?: number
 ): number {
+  if (
+    !Number.isFinite(annualRatePercent) ||
+    annualRatePercent < 0 ||
+    !Number.isFinite(tenureMonths) ||
+    tenureMonths <= 0
+  ) {
+    return 0;
+  }
+
   const headroom = calculateAvailableMonthlyHeadroom(
     monthlyNetIncome,
     existingMonthlyEmi,
     maxFoirPercent
   );
 
-  if (headroom <= 0 || tenureMonths <= 0) return 0;
+  if (headroom <= 0) return 0;
 
   let maxPrincipal: number;
 
-  if (annualRatePercent <= 0) {
+  if (annualRatePercent === 0) {
     maxPrincipal = headroom * tenureMonths;
   } else {
     const monthlyRate = annualRatePercent / 12 / 100;
@@ -120,7 +157,14 @@ export function calculateMaxEligibleLoanAmount(
     maxPrincipal = (headroom * (factor - 1)) / (monthlyRate * factor);
   }
 
-  if (productMaxAmount !== undefined && productMaxAmount > 0) {
+  if (!Number.isFinite(maxPrincipal) || maxPrincipal <= 0) {
+    return 0;
+  }
+
+  if (productMaxAmount !== undefined) {
+    if (!Number.isFinite(productMaxAmount) || productMaxAmount <= 0) {
+      return 0;
+    }
     maxPrincipal = Math.min(maxPrincipal, productMaxAmount);
   }
 
@@ -138,7 +182,10 @@ export function calculateEmiBurdenRatio(
   existingMonthlyEmi: number,
   monthlyNetIncome: number
 ): number {
-  if (monthlyNetIncome <= 0) return 1.0;
-  const ratio = Math.max(0, existingMonthlyEmi) / monthlyNetIncome;
+  if (!Number.isFinite(monthlyNetIncome) || monthlyNetIncome <= 0) return 1.0;
+  const safeExisting =
+    Number.isFinite(existingMonthlyEmi) && existingMonthlyEmi > 0 ? existingMonthlyEmi : 0;
+  const ratio = safeExisting / monthlyNetIncome;
+  if (!Number.isFinite(ratio)) return 1.0;
   return Math.round(ratio * 10000) / 10000;
 }
