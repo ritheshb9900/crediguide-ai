@@ -1,9 +1,34 @@
 import { NextResponse } from "next/server";
+import { UserRole } from "@/generated/prisma/enums";
+import { requireCsrf } from "@/lib/auth/csrf";
+import {
+  extractSessionTokenFromRequest,
+  validateDatabaseSession,
+} from "@/lib/auth/session";
+import { SessionContext } from "@/lib/auth/types";
 import { ChatApiRequestSchema, ChatServiceResponseSchema } from "@/services/ai/types";
+import { EligibilityServiceError } from "@/services/eligibility";
 import { orchestrateChatAssessment } from "@/services/orchestration";
 
 export async function POST(request: Request) {
   try {
+    const rawToken = extractSessionTokenFromRequest(request);
+    let authenticatedApplicantContext: SessionContext | null = null;
+
+    if (rawToken) {
+      const csrfError = requireCsrf(request);
+      if (csrfError) {
+        return csrfError;
+      }
+      const sessionResult = await validateDatabaseSession(rawToken);
+      if (
+        sessionResult.isValid &&
+        sessionResult.context.user.role === UserRole.LOAN_APPLICANT
+      ) {
+        authenticatedApplicantContext = sessionResult.context;
+      }
+    }
+
     let body: unknown;
     try {
       body = await request.json();
@@ -34,7 +59,16 @@ export async function POST(request: Request) {
 
     // 2. Invoke chat orchestrator
     // (MockAIService extraction -> state check -> deterministic eligibility engine if ready)
-    const chatResponse = await orchestrateChatAssessment(message, conversationState);
+    // Anonymous chat never upserts or modifies Applicant records.
+    const chatResponse = await orchestrateChatAssessment(
+      message,
+      conversationState,
+      {
+        sessionContext: authenticatedApplicantContext,
+        persistAssessment: Boolean(authenticatedApplicantContext),
+        source: "CHATBOT",
+      }
+    );
 
     // 3. Strictly validate orchestrated response using Zod before returning
     const validatedResponse = ChatServiceResponseSchema.parse(chatResponse);
@@ -47,12 +81,23 @@ export async function POST(request: Request) {
       { status: 200 }
     );
   } catch (error) {
+    if (error instanceof EligibilityServiceError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+          ...(error.details ? { details: error.details } : {}),
+        },
+        { status: error.status }
+      );
+    }
+
     console.error("Error in /api/chat handler:", error);
     return NextResponse.json(
       {
         success: false,
         error: "Internal server error in conversational AI processing.",
-        message: error instanceof Error ? error.message : "Unknown error",
       },
       { status: 500 }
     );

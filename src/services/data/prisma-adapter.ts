@@ -179,85 +179,49 @@ export class PrismaLoanDataProvider implements ILoanDataProvider {
   }
 
   async saveApplicant(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     data: Omit<ApplicantRecordData, "id"> & { id?: string }
   ): Promise<ApplicantRecordData> {
-    try {
-      const upserted = await prisma.applicant.upsert({
-        where: { email: data.email },
-        update: {
-          firstName: data.firstName,
-          lastName: data.lastName,
-          phone: data.phone,
-          age: data.age,
-          employmentType: data.employmentType,
-          employerName: data.employerName,
-          monthlyNetIncome: data.monthlyNetIncome,
-          existingMonthlyEmi: data.existingMonthlyEmi,
-          creditScore: data.creditScore,
-          city: data.city,
-          state: data.state,
-          pincode: data.pincode,
-          residenceType: data.residenceType,
-          workExperienceYears: data.workExperienceYears,
-        },
-        create: {
-          firstName: data.firstName,
-          lastName: data.lastName,
-          email: data.email,
-          phone: data.phone,
-          age: data.age,
-          employmentType: data.employmentType,
-          employerName: data.employerName,
-          monthlyNetIncome: data.monthlyNetIncome,
-          existingMonthlyEmi: data.existingMonthlyEmi,
-          creditScore: data.creditScore,
-          city: data.city,
-          state: data.state,
-          pincode: data.pincode,
-          residenceType: data.residenceType,
-          workExperienceYears: data.workExperienceYears,
-        },
-      });
-
-      return {
-        id: upserted.id,
-        firstName: upserted.firstName,
-        lastName: upserted.lastName,
-        email: upserted.email,
-        phone: upserted.phone,
-        age: upserted.age,
-        employmentType: upserted.employmentType,
-        employerName: upserted.employerName,
-        monthlyNetIncome: toRequiredFinancialNumber(upserted.monthlyNetIncome, "monthlyNetIncome"),
-        existingMonthlyEmi: toRequiredFinancialNumber(upserted.existingMonthlyEmi, "existingMonthlyEmi"),
-        creditScore: upserted.creditScore,
-        city: upserted.city,
-        state: upserted.state,
-        pincode: upserted.pincode,
-        residenceType: upserted.residenceType,
-        workExperienceYears: upserted.workExperienceYears,
-      };
-    } catch (error) {
-      console.warn("⚠️ Prisma DB unavailable, saving applicant to synthetic store:", (error as Error).message);
-      return this.fallback.saveApplicant(data);
-    }
+    throw new Error(
+      "APPLICANT_UPSERT_FORBIDDEN: Direct applicant upsert via PrismaLoanDataProvider is disabled. Use authenticated applicant profile APIs."
+    );
   }
 
   async saveAssessment(data: AssessmentRecordData): Promise<AssessmentRecordData> {
+    if (!Number.isFinite(data.requestedAmount) || data.requestedAmount <= 0) {
+      throw new Error("INVALID_FINANCIAL_VALUE: requestedAmount must be a finite positive number.");
+    }
+    if (
+      data.foir !== undefined &&
+      data.foir !== null &&
+      (!Number.isFinite(data.foir) || data.foir < 0 || data.foir > 999.99)
+    ) {
+      throw new Error("FOIR_OUT_OF_RANGE: foir exceeds supported Decimal(5,2) bounds [0, 999.99].");
+    }
+    if (
+      (data.eligibleAmount !== undefined && data.eligibleAmount !== null && !Number.isFinite(data.eligibleAmount)) ||
+      (data.indicativeInterestRate !== undefined &&
+        data.indicativeInterestRate !== null &&
+        !Number.isFinite(data.indicativeInterestRate)) ||
+      (data.indicativeEmi !== undefined && data.indicativeEmi !== null && !Number.isFinite(data.indicativeEmi))
+    ) {
+      throw new Error("INVALID_FINANCIAL_VALUE: Assessment financial metrics must be finite numbers.");
+    }
+
     try {
       const created = await prisma.eligibilityAssessment.create({
         data: {
-          applicantId: data.applicantId || null,
+          applicantId: data.applicantId ?? null,
           productId: data.productId,
           requestedAmount: data.requestedAmount,
           requestedTenureMonths: data.requestedTenureMonths,
           status: data.status,
-          eligibleAmount: data.eligibleAmount || null,
-          indicativeInterestRate: data.indicativeInterestRate || null,
-          indicativeEmi: data.indicativeEmi || null,
-          foir: data.foir || null,
-          confidenceScore: data.confidenceScore || null,
-          riskTier: data.riskTier || null,
+          eligibleAmount: data.eligibleAmount ?? null,
+          indicativeInterestRate: data.indicativeInterestRate ?? null,
+          indicativeEmi: data.indicativeEmi ?? null,
+          foir: data.foir ?? null,
+          confidenceScore: data.confidenceScore ?? null,
+          riskTier: data.riskTier ?? null,
           summary: data.summary,
           disclaimer: data.disclaimer,
           source: data.source,

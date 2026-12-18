@@ -57,6 +57,8 @@ export type ResidenceType = z.infer<typeof ResidenceTypeEnum>;
 export const RiskTierEnum = z.enum(["LOW", "MODERATE", "HIGH"]);
 export type RiskTier = z.infer<typeof RiskTierEnum>;
 
+export const MAX_STANDALONE_FINANCIAL_AMOUNT = 100_000_000;
+
 /**
  * Zod Schema for Structured Applicant Input
  */
@@ -69,8 +71,17 @@ export const ApplicantProfileSchema = z.object({
   dateOfBirth: z.string().optional(),
   employmentType: EmploymentTypeEnum,
   employerName: z.string().optional(),
-  monthlyNetIncome: z.number().positive("Monthly net income must be greater than 0"),
-  existingMonthlyEmi: z.number().min(0, "Existing monthly EMI cannot be negative").default(0),
+  monthlyNetIncome: z
+    .number()
+    .finite("Monthly net income must be a valid finite number")
+    .positive("Monthly net income must be greater than 0")
+    .max(MAX_STANDALONE_FINANCIAL_AMOUNT, "Monthly net income exceeds permitted maximum"),
+  existingMonthlyEmi: z
+    .number()
+    .finite("Existing monthly EMI must be a valid finite number")
+    .min(0, "Existing monthly EMI cannot be negative")
+    .max(MAX_STANDALONE_FINANCIAL_AMOUNT, "Existing monthly EMI exceeds permitted maximum")
+    .default(0),
   creditScore: z.number().int().min(300).max(900).optional(),
   city: z.string().optional(),
   state: z.string().optional(),
@@ -85,8 +96,16 @@ export type ApplicantProfile = z.infer<typeof ApplicantProfileSchema>;
  */
 export const EligibilityAssessmentRequestSchema = z.object({
   applicant: ApplicantProfileSchema,
-  requestedAmount: z.number().positive("Requested loan amount must be greater than 0"),
-  requestedTenureMonths: z.number().int().min(1, "Tenure must be at least 1 month"),
+  requestedAmount: z
+    .number()
+    .finite("Requested loan amount must be a valid finite number")
+    .positive("Requested loan amount must be greater than 0")
+    .max(MAX_STANDALONE_FINANCIAL_AMOUNT, "Requested loan amount exceeds permitted maximum"),
+  requestedTenureMonths: z
+    .number()
+    .int("Tenure must be a whole number of months")
+    .min(1, "Tenure must be at least 1 month")
+    .max(360, "Tenure cannot exceed 360 months"),
   productId: z.string().optional(),
   productCode: z.string().optional(),
 });

@@ -9,7 +9,10 @@ import {
   EligibilityAssessmentRequestSchema,
   EmploymentType,
 } from "@/types/domain";
-import { assessLoanEligibility } from "@/services/eligibility";
+import {
+  assessLoanEligibility,
+  AssessLoanEligibilityOptions,
+} from "@/services/eligibility";
 
 /**
  * Orchestrates the end-to-end conversational eligibility assessment flow:
@@ -30,7 +33,8 @@ import { assessLoanEligibility } from "@/services/eligibility";
  */
 export async function orchestrateChatAssessment(
   userMessage: string,
-  conversationState?: Partial<ConversationState>
+  conversationState?: Partial<ConversationState>,
+  options?: AssessLoanEligibilityOptions
 ): Promise<ChatServiceResponse> {
   // 1. Invoke Provider-Agnostic AI Service (Mock AI in Stage 3)
   const aiService = getAIService();
@@ -67,7 +71,11 @@ export async function orchestrateChatAssessment(
   const validatedRequest = EligibilityAssessmentRequestSchema.parse(assessmentPayload);
 
   // 4. Call Deterministic Eligibility Engine (The ONLY source of truth for eligibility)
-  const assessment = await assessLoanEligibility(validatedRequest);
+  // Standalone chat calculations never upsert/overwrite Applicant records.
+  const assessment = await assessLoanEligibility(validatedRequest, {
+    ...options,
+    source: options?.source ?? "CHATBOT",
+  });
 
   // 5. Generate conversational explanation reflecting deterministic output
   // The AI wording NEVER alters or overrides the deterministic calculations
