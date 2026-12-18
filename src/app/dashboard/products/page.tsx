@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
+import Link from "next/link";
 import {
   Briefcase,
   CheckCircle2,
@@ -357,15 +358,24 @@ export default function ApplicantProductsPage() {
                 </div>
               </CardContent>
 
-              <CardFooter className="pt-0">
+              <CardFooter className="pt-0 flex flex-col sm:flex-row gap-2">
                 <Button
                   type="button"
-                  className="w-full"
+                  variant="outline"
+                  className="w-full sm:flex-1"
                   onClick={() => setSelectedProduct(product)}
                 >
-                  View Details & EMI Estimator
-                  <ArrowRight className="h-4 w-4 ml-1.5" />
+                  Details & EMI
                 </Button>
+                <Link
+                  href={`/applications/new?product=${encodeURIComponent(product.productCode)}`}
+                  className="w-full sm:flex-1"
+                >
+                  <Button type="button" className="w-full">
+                    Apply Now
+                    <ArrowRight className="h-4 w-4 ml-1.5" />
+                  </Button>
+                </Link>
               </CardFooter>
             </Card>
           ))}

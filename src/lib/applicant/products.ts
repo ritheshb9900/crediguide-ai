@@ -8,7 +8,12 @@ import {
   EligibilityRuleData,
   DocumentRequirementData,
 } from "@/services/data/types";
-import { calculateReducingBalanceEmi } from "@/services/eligibility/financial-math";
+export {
+  computeProductEmiEstimate,
+  type EmiEstimateInput,
+  type EmiEstimateResult,
+  type ProductEmiBounds,
+} from "@/lib/applicant/client-utils";
 
 export type SupportedEmploymentCategory = "SALARIED" | "SELF_EMPLOYED";
 
@@ -53,33 +58,6 @@ export interface CatalogueProduct {
 export interface ProductCatalogueFilter {
   employmentType?: string;
   amount?: number;
-}
-
-export interface EmiEstimateInput {
-  amount: number;
-  annualRatePercent: number;
-  tenureMonths: number;
-  product: Pick<
-    CatalogueProduct,
-    | "minAmount"
-    | "maxAmount"
-    | "minInterestRate"
-    | "maxInterestRate"
-    | "minTenureMonths"
-    | "maxTenureMonths"
-  >;
-}
-
-export interface EmiEstimateResult {
-  isValid: boolean;
-  errors: {
-    amount?: string;
-    annualRatePercent?: string;
-    tenureMonths?: string;
-  };
-  monthlyEmi: number;
-  totalRepayment: number;
-  totalInterestPayable: number;
 }
 
 /**
@@ -206,71 +184,6 @@ export async function getApplicantProductCatalogue(
   }
 
   return filtered;
-}
-
-/**
- * Validates product EMI estimator inputs against the selected product's ranges
- * and computes indicative reducing-balance EMI using the centralized financial utility.
- *
- * NOTE: Strictly an indicative planning estimate — does NOT perform underwriting
- * or generate a binding loan offer.
- */
-export function computeProductEmiEstimate(input: EmiEstimateInput): EmiEstimateResult {
-  const errors: EmiEstimateResult["errors"] = {};
-  const { amount, annualRatePercent, tenureMonths, product } = input;
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    errors.amount = "Loan amount must be greater than ₹0.";
-  } else if (amount < product.minAmount || amount > product.maxAmount) {
-    errors.amount = `Loan amount must be between ₹${product.minAmount.toLocaleString("en-IN")} and ₹${product.maxAmount.toLocaleString("en-IN")}.`;
-  }
-
-  if (!Number.isFinite(annualRatePercent) || annualRatePercent < 0) {
-    errors.annualRatePercent = "Interest rate cannot be negative.";
-  } else if (
-    annualRatePercent < product.minInterestRate ||
-    annualRatePercent > product.maxInterestRate
-  ) {
-    errors.annualRatePercent = `Interest rate must be between ${product.minInterestRate.toFixed(2)}% and ${product.maxInterestRate.toFixed(2)}%.`;
-  }
-
-  if (!Number.isFinite(tenureMonths) || !Number.isInteger(tenureMonths) || tenureMonths <= 0) {
-    errors.tenureMonths = "Tenure must be a whole number of months greater than 0.";
-  } else if (
-    tenureMonths < product.minTenureMonths ||
-    tenureMonths > product.maxTenureMonths
-  ) {
-    errors.tenureMonths = `Tenure must be between ${product.minTenureMonths} and ${product.maxTenureMonths} months.`;
-  }
-
-  if (Object.keys(errors).length > 0) {
-    return {
-      isValid: false,
-      errors,
-      monthlyEmi: 0,
-      totalRepayment: 0,
-      totalInterestPayable: 0,
-    };
-  }
-
-  const monthlyEmi = calculateReducingBalanceEmi(
-    amount,
-    annualRatePercent,
-    tenureMonths
-  );
-  const totalRepayment = Math.round(monthlyEmi * tenureMonths * 100) / 100;
-  const totalInterestPayable = Math.max(
-    0,
-    Math.round((totalRepayment - amount) * 100) / 100
-  );
-
-  return {
-    isValid: true,
-    errors: {},
-    monthlyEmi,
-    totalRepayment,
-    totalInterestPayable,
-  };
 }
 
 /**

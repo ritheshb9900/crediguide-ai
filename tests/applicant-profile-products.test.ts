@@ -1128,7 +1128,7 @@ async function runSuite() {
     console.log("▶ GROUP 5: Applicant UI Components & Navigation Verification");
     console.log("--------------------------------------------------------------------------------");
 
-    await runTest("5.1 Layout activates My Profile and Loan Products while keeping Applications Coming Soon", () => {
+    await runTest("5.1 Layout activates My Profile, Loan Products, and Applications", () => {
       const mockApplicantUser: AuthUser = {
         id: "ui-user-1",
         email: `ui.applicant@${TEST_DOMAIN}`,
@@ -1162,8 +1162,8 @@ async function runSuite() {
       assert.ok(html.includes('href="/dashboard"'));
       assert.ok(html.includes('href="/dashboard/profile"'));
       assert.ok(html.includes('href="/dashboard/products"'));
-      assert.ok(!html.includes('href="/applications"'));
-      assert.ok(html.includes("Soon"));
+      assert.ok(html.includes('href="/applications"'));
+      assert.ok(!html.includes("Soon"));
     });
 
     await runTest("5.2 ProductDetailModal renders terms, rules, documents, EMI estimator, and disclaimer", () => {

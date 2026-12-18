@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import {
   X,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   Percent,
   Calendar,
   IndianRupee,
+  ArrowRight,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,11 +24,11 @@ import {
   formatCurrencyINRPrecise,
   formatPercentage,
 } from "@/lib/utils";
-import {
+import type {
   CatalogueProduct,
   CatalogueDocumentRequirement,
-  computeProductEmiEstimate,
 } from "@/lib/applicant/products";
+import { computeProductEmiEstimate } from "@/lib/applicant/client-utils";
 
 interface ProductDetailModalProps {
   product: CatalogueProduct | null;
@@ -511,13 +513,20 @@ function ProductDetailModalContent({
         </div>
 
         {/* Footer */}
-        <div className="p-4 sm:px-6 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex items-center justify-between gap-3">
+        <div className="p-4 sm:px-6 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
           <span className="text-[11px] text-slate-500">
-            Formal loan submission workflow launching in Phase 4C.
+            Ready to apply? Continue directly to the guided application wizard.
           </span>
-          <Button variant="outline" size="sm" onClick={onClose}>
-            Close
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={onClose}>
+              Close
+            </Button>
+            <Link href={`/applications/new?product=${encodeURIComponent(product.productCode)}`}>
+              <Button size="sm">
+                Apply Now <ArrowRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </Link>
+          </div>
         </div>
       </div>
     </div>

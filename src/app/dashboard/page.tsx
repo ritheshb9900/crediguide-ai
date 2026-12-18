@@ -421,27 +421,25 @@ export default function ApplicantDashboardPage() {
           </Card>
         </Link>
 
-        {/* Action 3: New Formal Application (Phase 4C preview) */}
-        <Card className="h-full border-dashed bg-slate-50/60 dark:bg-slate-900/40">
-          <CardContent className="p-5 flex items-start gap-4">
-            <div className="h-10 w-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center shrink-0">
-              <FileText className="h-5 w-5" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 block">
+        {/* Action 3: Start Formal Application */}
+        <Link href="/applications/new" className="block">
+          <Card className="h-full hover:border-indigo-400 hover:shadow-xs transition-all cursor-pointer">
+            <CardContent className="p-5 flex items-start gap-4">
+              <div className="h-10 w-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 flex items-center justify-center shrink-0">
+                <FileText className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <span className="text-sm font-semibold text-slate-900 dark:text-white block">
                   Start Application
                 </span>
-                <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-slate-300">
-                  Phase 4C
-                </Badge>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  Launch the guided multi-step loan application and document upload wizard.
+                </p>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                Multi-step application filing engine launching in the next phase.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+              <ArrowRight className="h-4 w-4 text-slate-400 shrink-0 self-center" />
+            </CardContent>
+          </Card>
+        </Link>
       </div>
 
       {/* C & E. Applications Overview & Empty State */}
@@ -621,11 +619,16 @@ export default function ApplicantDashboardPage() {
             <div className="p-3 rounded-lg bg-blue-50/60 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/40 text-[11px] text-blue-800 dark:text-blue-300 flex items-start gap-2">
               <Info className="h-4 w-4 shrink-0 mt-0.5" />
               <div>
-                Full document uploads and interactive underwriter timeline tracking will be available in Phase 4D.
+                View full uploaded documents, status history timeline, and eligibility assessment details on the application tracking page.
               </div>
             </div>
 
-            <div className="pt-2 flex justify-end">
+            <div className="pt-2 flex items-center justify-end gap-2">
+              <Link href={`/applications/${encodeURIComponent(selectedApp.id)}`}>
+                <Button size="sm" className="cursor-pointer text-xs">
+                  Open Full Tracker <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </Link>
               <Button
                 variant="outline"
                 size="sm"

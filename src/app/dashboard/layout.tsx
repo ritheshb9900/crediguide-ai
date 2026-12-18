@@ -50,8 +50,6 @@ const APPLICANT_NAV_ITEMS: NavItem[] = [
     label: "Applications",
     href: "/applications",
     icon: FileText,
-    comingSoon: true,
-    phase: "Phase 4C",
   },
 ];
 

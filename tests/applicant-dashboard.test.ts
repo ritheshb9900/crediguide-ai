@@ -360,12 +360,11 @@ async function runApplicantDashboardTests() {
     assert.ok(html.includes('href="/dashboard"'), "Must contain working link to /dashboard");
     assert.ok(html.includes('href="/dashboard/profile"'), "Must contain active link to /dashboard/profile");
     assert.ok(html.includes('href="/dashboard/products"'), "Must contain active link to /dashboard/products");
+    assert.ok(html.includes('href="/applications"'), "Must contain active link to /applications");
     assert.ok(html.includes("My Profile"), "Must contain My Profile nav item");
     assert.ok(html.includes("Loan Products"), "Must contain Loan Products nav item");
     assert.ok(html.includes("Applications"), "Must contain Applications nav item");
-    assert.ok(html.includes("Soon"), "Must contain Soon badge for pending Applications module");
-    // Future Phase 4C route stays marked coming soon without active href
-    assert.ok(!html.includes('href="/applications"'), "Must NOT render active link to /applications");
+    assert.ok(!html.includes("Soon"), "Must NOT contain Soon badge once Applications module is active");
     assert.ok(html.includes("Applicant Dashboard Live Content"), "Must render child content");
     assert.ok(!html.includes("/admin"), "Must NOT render administrator links to applicant");
     assert.ok(!html.includes("/officer"), "Must NOT render officer links to applicant");

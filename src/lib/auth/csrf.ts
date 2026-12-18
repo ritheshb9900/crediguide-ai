@@ -207,14 +207,16 @@ export function validateCsrfOrigin(request: Request):
  * Validates that an incoming state-changing request specifies a valid Content-Type.
  *
  * RULES:
- * 1. Must be 'application/json' (case-insensitive).
+ * 1. Must be 'application/json' (case-insensitive) by default.
  * 2. Permitted charset parameters (e.g. 'application/json; charset=utf-8') are accepted.
- * 3. Form-encoded, multipart, text/plain, or unsupported content types are rejected with 415.
- * 4. If allowEmptyBody is true (e.g. for POST /api/auth/logout), omitted or empty Content-Type is accepted.
+ * 3. Form-encoded, text/plain, or unsupported content types are rejected with 415.
+ * 4. Multipart form-data is rejected with 415 UNLESS `allowMultipart: true` is explicitly passed,
+ *    in which case a valid RFC-2046 `boundary` parameter is strictly required.
+ * 5. If allowEmptyBody is true (e.g. for POST /api/auth/logout), omitted or empty Content-Type is accepted.
  */
 export function validateContentType(
   request: Request,
-  options?: { allowEmptyBody?: boolean }
+  options?: { allowEmptyBody?: boolean; allowMultipart?: boolean }
 ):
   | { isValid: true }
   | { isValid: false; status: 415; error: "UNSUPPORTED_MEDIA_TYPE"; message: string } {
@@ -234,6 +236,45 @@ export function validateContentType(
 
   const parts = contentType.split(";");
   const mediaType = parts[0].trim().toLowerCase();
+
+  if (options?.allowMultipart && mediaType === "multipart/form-data") {
+    const boundaryParam = parts
+      .slice(1)
+      .map((p) => p.trim())
+      .find((p) => p.toLowerCase().startsWith("boundary="));
+
+    if (!boundaryParam) {
+      return {
+        isValid: false,
+        status: 415,
+        error: "UNSUPPORTED_MEDIA_TYPE",
+        message: "Missing multipart boundary parameter in Content-Type.",
+      };
+    }
+
+    const rawBoundary = boundaryParam.substring("boundary=".length).trim();
+    const unquotedBoundary =
+      rawBoundary.startsWith('"') &&
+      rawBoundary.endsWith('"') &&
+      rawBoundary.length >= 2
+        ? rawBoundary.slice(1, -1)
+        : rawBoundary;
+
+    if (
+      !unquotedBoundary ||
+      unquotedBoundary.length > 70 ||
+      !/^[0-9A-Za-z'()+_,\-./:=?]+$/.test(unquotedBoundary)
+    ) {
+      return {
+        isValid: false,
+        status: 415,
+        error: "UNSUPPORTED_MEDIA_TYPE",
+        message: "Invalid multipart boundary parameter in Content-Type.",
+      };
+    }
+
+    return { isValid: true };
+  }
 
   if (mediaType !== "application/json") {
     return {
@@ -269,16 +310,16 @@ export function validateContentType(
  * Enforces:
  * 1. Safe methods (GET, HEAD, OPTIONS) pass through unconditionally.
  * 2. Mutating methods (POST, PUT, PATCH, DELETE):
- *    - Validates Content-Type is application/json (or allows empty body if configured).
+ *    - Validates Content-Type is application/json (or allows empty body / multipart if configured).
  *    - Validates Origin / Referer matches canonical application origin.
  *
  * @param request - Standard Web Request or NextRequest.
- * @param options - Optional configuration (e.g. allowEmptyBody for logout).
+ * @param options - Optional configuration (e.g. allowEmptyBody for logout, allowMultipart for uploads).
  * @returns NextResponse with 403, 415, or 500 status on violation, or null if valid.
  */
 export function requireCsrf(
   request: Request,
-  options?: { allowEmptyBody?: boolean }
+  options?: { allowEmptyBody?: boolean; allowMultipart?: boolean }
 ): NextResponse | null {
   const method = request.method.toUpperCase();
 
