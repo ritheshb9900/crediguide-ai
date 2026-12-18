@@ -54,7 +54,8 @@ export function proxy(request: NextRequest) {
       pathname === "/api/auth/reset-password" ||
       pathname === "/api/auth/verify-email" ||
       pathname === "/api/auth/resend-verification" ||
-      pathname.startsWith("/api/admin/")
+      pathname.startsWith("/api/admin/") ||
+      pathname.startsWith("/api/officer/")
     ) {
       const csrfError = requireCsrf(request);
       if (csrfError) {

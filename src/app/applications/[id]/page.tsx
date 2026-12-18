@@ -17,6 +17,8 @@ import {
   Ban,
   Info,
   Loader2,
+  Upload,
+  Trash2,
 } from "lucide-react";
 import {
   Card,
@@ -139,6 +141,9 @@ export default function ApplicationDetailPage() {
   const [showWithdrawConfirm, setShowWithdrawConfirm] = useState(false);
   const [withdrawReason, setWithdrawReason] = useState("");
   const [isWithdrawing, setIsWithdrawing] = useState(false);
+  const [uploadingReqId, setUploadingReqId] = useState<string | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+  const [isResubmitting, setIsResubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
@@ -244,6 +249,105 @@ export default function ApplicationDetailPage() {
       setActionError("Network error while withdrawing application.");
     } finally {
       setIsWithdrawing(false);
+    }
+  };
+
+  const handleReplacementUpload = async (requirementId: string, file: File) => {
+    if (!application || uploadingReqId) return;
+    setUploadingReqId(requirementId);
+    setActionError(null);
+    setActionSuccess(null);
+
+    try {
+      const formData = new FormData();
+      formData.append("requirementId", requirementId);
+      formData.append("file", file);
+
+      const res = await fetch(
+        `/api/applicant/applications/${encodeURIComponent(application.id)}/documents`,
+        {
+          method: "POST",
+          credentials: "include",
+          body: formData,
+        }
+      );
+
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setActionError(json?.message || "Failed to upload replacement document.");
+        return;
+      }
+
+      setActionSuccess(`Uploaded replacement file "${file.name}".`);
+      reload();
+    } catch (err) {
+      console.error("[Application Detail] Replacement upload error:", err);
+      setActionError("Network error while uploading replacement document.");
+    } finally {
+      setUploadingReqId(null);
+    }
+  };
+
+  const handleRemoveDocument = async (docId: string) => {
+    if (!application || deletingDocId) return;
+    setDeletingDocId(docId);
+    setActionError(null);
+    setActionSuccess(null);
+
+    try {
+      const res = await fetch(
+        `/api/applicant/applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(docId)}`,
+        {
+          method: "DELETE",
+          credentials: "include",
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setActionError(json?.message || "Failed to remove document.");
+        return;
+      }
+      setActionSuccess("Document removed.");
+      reload();
+    } catch (err) {
+      console.error("[Application Detail] Remove document error:", err);
+      setActionError("Network error while removing document.");
+    } finally {
+      setDeletingDocId(null);
+    }
+  };
+
+  const handleResubmitDocuments = async () => {
+    if (!application || isResubmitting) return;
+    setIsResubmitting(true);
+    setActionError(null);
+    setActionSuccess(null);
+
+    try {
+      const res = await fetch(
+        `/api/applicant/applications/${encodeURIComponent(application.id)}/resubmit`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          credentials: "include",
+          body: JSON.stringify({}),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.application) {
+        setActionError(json?.message || "Failed to resubmit documents.");
+        return;
+      }
+      setApplication(json.application);
+      setActionSuccess("Replacement documents submitted for bank officer review.");
+    } catch (err) {
+      console.error("[Application Detail] Resubmit error:", err);
+      setActionError("Network error while resubmitting documents.");
+    } finally {
+      setIsResubmitting(false);
     }
   };
 
@@ -543,15 +647,74 @@ export default function ApplicationDetailPage() {
 
       {/* Uploaded Documents */}
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <FileText className="h-4 w-4 text-blue-600" /> Uploaded Documents ({application.documents.length})
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Documents are stored privately and streamed securely via authenticated download.
-          </CardDescription>
+        <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <FileText className="h-4 w-4 text-blue-600" /> Uploaded Documents ({application.documents.length})
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Documents are stored privately and streamed securely via authenticated download.
+            </CardDescription>
+          </div>
+          {application.status === "DOCUMENTS_REQUIRED" && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleResubmitDocuments}
+              disabled={isResubmitting}
+            >
+              {isResubmitting && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+              {isResubmitting ? "Resubmitting..." : "Resubmit Documents for Review"}
+            </Button>
+          )}
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {application.status === "DOCUMENTS_REQUIRED" && (
+            <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/20 space-y-3 text-xs">
+              <div>
+                <span className="font-semibold text-amber-900 dark:text-amber-200 block">
+                  Action Required: Upload Replacement Documents
+                </span>
+                <p className="text-amber-800 dark:text-amber-300 mt-0.5">
+                  Upload replacement PDF, PNG, or JPEG documents for any rejected or missing requirements below, then click Resubmit Documents for Review.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {application.product.documentRequirements.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-amber-200/80 dark:border-amber-800/60"
+                  >
+                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {req.name}
+                    </span>
+                    <label className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700">
+                      {uploadingReqId === req.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Upload className="h-3 w-3" />
+                      )}
+                      <span>Upload</span>
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                        className="sr-only"
+                        disabled={uploadingReqId !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void handleReplacementUpload(req.id, file);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {application.documents.length === 0 ? (
             <p className="text-xs text-slate-500 p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center">
               No documents uploaded yet.
@@ -560,6 +723,10 @@ export default function ApplicationDetailPage() {
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {application.documents.map((doc) => {
                 const req = doc.requirementId ? requirementMap.get(doc.requirementId) : null;
+                const canRemoveInDocsRequired =
+                  application.status === "DOCUMENTS_REQUIRED" &&
+                  (doc.verificationStatus === "PENDING" ||
+                    doc.verificationStatus === "REJECTED");
                 return (
                   <div
                     key={doc.id}
@@ -570,7 +737,16 @@ export default function ApplicationDetailPage() {
                         <span className="font-semibold text-slate-900 dark:text-white">
                           {doc.originalFileName}
                         </span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge
+                          variant={
+                            doc.verificationStatus === "VERIFIED"
+                              ? "success"
+                              : doc.verificationStatus === "REJECTED"
+                              ? "destructive"
+                              : "outline"
+                          }
+                          className="text-[10px]"
+                        >
                           {doc.verificationStatus}
                         </Badge>
                       </div>
@@ -579,16 +755,35 @@ export default function ApplicationDetailPage() {
                         {doc.mimeType} • {formatFileSize(doc.fileSizeBytes)} • Uploaded{" "}
                         {formatIndianDate(doc.uploadedAt)}
                       </p>
+                      {doc.rejectionReason && (
+                        <p className="text-[11px] text-red-600 dark:text-red-400">
+                          Rejection reason: {doc.rejectionReason}
+                        </p>
+                      )}
                     </div>
 
-                    <a
-                      href={`/api/applicant/applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(doc.id)}`}
-                      className="shrink-0"
-                    >
-                      <Button variant="outline" size="sm" className="h-8 text-xs">
-                        <Download className="h-3.5 w-3.5 mr-1.5" /> Download
-                      </Button>
-                    </a>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={`/api/applicant/applications/${encodeURIComponent(application.id)}/documents/${encodeURIComponent(doc.id)}`}
+                      >
+                        <Button variant="outline" size="sm" className="h-8 text-xs">
+                          <Download className="h-3.5 w-3.5 mr-1.5" /> Download
+                        </Button>
+                      </a>
+                      {canRemoveInDocsRequired && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs text-red-600 border-red-200 hover:bg-red-50"
+                          onClick={() => void handleRemoveDocument(doc.id)}
+                          disabled={deletingDocId === doc.id}
+                          aria-label={`Remove ${doc.originalFileName}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

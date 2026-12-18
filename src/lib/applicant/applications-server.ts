@@ -1078,11 +1078,14 @@ export async function uploadApplicationDocument(params: {
     application.applicantId
   );
 
-  if (application.status !== ApplicationStatus.DRAFT) {
+  if (
+    application.status !== ApplicationStatus.DRAFT &&
+    application.status !== ApplicationStatus.DOCUMENTS_REQUIRED
+  ) {
     throw new ApplicationServiceError(
       409,
       "APPLICATION_NOT_EDITABLE",
-      "Documents can only be uploaded while the application is in DRAFT status."
+      "Documents can only be uploaded while the application is in DRAFT or DOCUMENTS_REQUIRED status."
     );
   }
 
@@ -1160,11 +1163,14 @@ export async function uploadApplicationDocument(params: {
         );
       }
 
-      if (currentApp.status !== ApplicationStatus.DRAFT) {
+      if (
+        currentApp.status !== ApplicationStatus.DRAFT &&
+        currentApp.status !== ApplicationStatus.DOCUMENTS_REQUIRED
+      ) {
         throw new ApplicationServiceError(
           409,
           "APPLICATION_NOT_EDITABLE",
-          "Documents can only be uploaded while the application is in DRAFT status."
+          "Documents can only be uploaded while the application is in DRAFT or DOCUMENTS_REQUIRED status."
         );
       }
 
@@ -1334,11 +1340,14 @@ export async function softDeleteApplicationDocument(params: {
     application.applicantId
   );
 
-  if (application.status !== ApplicationStatus.DRAFT) {
+  if (
+    application.status !== ApplicationStatus.DRAFT &&
+    application.status !== ApplicationStatus.DOCUMENTS_REQUIRED
+  ) {
     throw new ApplicationServiceError(
       409,
       "APPLICATION_NOT_EDITABLE",
-      "Documents can only be deleted while the application is in DRAFT status."
+      "Documents can only be deleted while the application is in DRAFT or DOCUMENTS_REQUIRED status."
     );
   }
 
@@ -1362,11 +1371,14 @@ export async function softDeleteApplicationDocument(params: {
       );
     }
 
-    if (currentApp.status !== ApplicationStatus.DRAFT) {
+    if (
+      currentApp.status !== ApplicationStatus.DRAFT &&
+      currentApp.status !== ApplicationStatus.DOCUMENTS_REQUIRED
+    ) {
       throw new ApplicationServiceError(
         409,
         "APPLICATION_NOT_EDITABLE",
-        "Documents can only be deleted while the application is in DRAFT status."
+        "Documents can only be deleted while the application is in DRAFT or DOCUMENTS_REQUIRED status."
       );
     }
 
@@ -1383,6 +1395,18 @@ export async function softDeleteApplicationDocument(params: {
         404,
         "DOCUMENT_NOT_FOUND",
         "Uploaded document not found."
+      );
+    }
+
+    if (
+      currentApp.status === ApplicationStatus.DOCUMENTS_REQUIRED &&
+      doc.verificationStatus !== DocumentVerificationStatus.PENDING &&
+      doc.verificationStatus !== DocumentVerificationStatus.REJECTED
+    ) {
+      throw new ApplicationServiceError(
+        409,
+        "DOCUMENT_VERIFIED",
+        "Verified documents cannot be removed after officer review. Upload a replacement document if requested."
       );
     }
 
@@ -1416,4 +1440,169 @@ export async function softDeleteApplicationDocument(params: {
   await storage.delete(deletedDoc.storageKey).catch(() => {});
 
   return serializeUploadedDocument(deletedDoc);
+}
+
+/**
+ * Transitions an application in DOCUMENTS_REQUIRED back to SUBMITTED once all
+ * mandatory document requirements have valid PENDING or VERIFIED files.
+ */
+export async function resubmitApplicationDocuments(params: {
+  context: SessionContext;
+  request?: Request;
+  applicationId: string;
+}) {
+  const applicantIdentity = await resolveAuthenticatedApplicant(params.context);
+
+  const preCheck = await prisma.loanApplication.findUnique({
+    where: { id: params.applicationId },
+    select: { id: true, applicantId: true, isDeleted: true },
+  });
+
+  if (!preCheck || preCheck.isDeleted) {
+    throw new ApplicationServiceError(
+      404,
+      "APPLICATION_NOT_FOUND",
+      "Loan application not found."
+    );
+  }
+
+  assertApplicantOwnsRecord(
+    params.context,
+    applicantIdentity.id,
+    preCheck.applicantId
+  );
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id" FROM "loan_applications"
+      WHERE "id" = ${params.applicationId}
+      FOR UPDATE
+    `;
+
+    const application = await tx.loanApplication.findUnique({
+      where: { id: params.applicationId },
+      include: {
+        applicant: { select: { id: true, employmentType: true } },
+        product: {
+          include: {
+            documentRequirements: true,
+          },
+        },
+        documents: {
+          where: { deletedAt: null },
+        },
+      },
+    });
+
+    if (!application || application.isDeleted) {
+      throw new ApplicationServiceError(
+        404,
+        "APPLICATION_NOT_FOUND",
+        "Loan application not found."
+      );
+    }
+
+    if (application.status !== ApplicationStatus.DOCUMENTS_REQUIRED) {
+      throw new ApplicationServiceError(
+        409,
+        "INVALID_APPLICATION_STATUS",
+        `Replacement document resubmission is only permitted when status is DOCUMENTS_REQUIRED (current status: '${application.status}').`
+      );
+    }
+
+    // Only PENDING or VERIFIED documents satisfy mandatory requirements after officer rejection
+    const usableDocuments = application.documents.filter(
+      (doc) =>
+        doc.verificationStatus === DocumentVerificationStatus.PENDING ||
+        doc.verificationStatus === DocumentVerificationStatus.VERIFIED
+    );
+
+    const usableReqIds = new Set(
+      usableDocuments
+        .filter((d) => Boolean(d.requirementId))
+        .map((d) => d.requirementId as string)
+    );
+
+    const missingRequirements = application.product.documentRequirements.filter(
+      (req) =>
+        req.isMandatory &&
+        isDocumentRequirementApplicable(
+          req.employmentType,
+          application.applicant.employmentType
+        ) &&
+        !usableReqIds.has(req.id)
+    );
+
+    if (missingRequirements.length > 0) {
+      throw new ApplicationServiceError(
+        400,
+        "DOCUMENTS_INCOMPLETE",
+        `Please upload valid replacement documents for: ${missingRequirements.map((r) => r.name).join(", ")}.`,
+        {
+          missingDocuments: missingRequirements.map((r) => ({
+            id: r.id,
+            name: r.name,
+            documentType: r.documentType,
+          })),
+        }
+      );
+    }
+
+    const updatedCount = await tx.loanApplication.updateMany({
+      where: {
+        id: application.id,
+        status: ApplicationStatus.DOCUMENTS_REQUIRED,
+        isDeleted: false,
+      },
+      data: {
+        status: ApplicationStatus.SUBMITTED,
+      },
+    });
+
+    if (updatedCount.count !== 1) {
+      throw new ApplicationServiceError(
+        409,
+        "INVALID_APPLICATION_STATUS",
+        "Application status changed concurrently before document resubmission completed."
+      );
+    }
+
+    await tx.applicationStatusHistory.create({
+      data: {
+        applicationId: application.id,
+        fromStatus: ApplicationStatus.DOCUMENTS_REQUIRED,
+        toStatus: ApplicationStatus.SUBMITTED,
+        changedById: params.context.user.id,
+        changeReason: "Replacement documents uploaded and resubmitted by applicant",
+        metadata: {
+          applicationNumber: application.applicationNumber,
+          activeUsableDocumentCount: usableDocuments.length,
+        },
+      },
+    });
+
+    await recordSessionAuditLog(
+      params.context,
+      params.request,
+      {
+        action: "APPLICATION_DOCUMENTS_RESUBMITTED",
+        entityType: "APPLICATION",
+        entityId: application.id,
+        details: {
+          applicationNumber: application.applicationNumber,
+          fromStatus: ApplicationStatus.DOCUMENTS_REQUIRED,
+          toStatus: ApplicationStatus.SUBMITTED,
+          usableDocumentCount: usableDocuments.length,
+        },
+      },
+      tx
+    );
+
+    const refreshed = await tx.loanApplication.findUniqueOrThrow({
+      where: { id: application.id },
+      include: APPLICATION_DETAIL_INCLUDE,
+    });
+
+    return serializeApplicantApplicationDetail(refreshed);
+  });
 }

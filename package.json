@@ -35,6 +35,7 @@
     "test:applicant-dashboard": "tsx tests/applicant-dashboard.test.ts",
     "test:applicant-profile-products": "tsx tests/applicant-profile-products.test.ts",
     "test:applicant-applications": "tsx tests/applicant-applications.test.ts",
+    "test:officer-portal": "tsx tests/officer-portal.test.ts",
     "test:e2e": "playwright test",
     "test:e2e-hardening": "tsx tests/e2e-security-hardening.test.ts",
     "auth:bootstrap": "tsx scripts/auth-bootstrap.ts"
