@@ -149,7 +149,11 @@ export const OfficerProvisioningInputSchema = z
     department: z.string().trim().min(2, "Department is required.").max(100),
     branchCode: z.string().trim().max(20).optional().or(z.literal("")),
     designation: z.string().trim().min(2, "Designation is required.").max(100),
-    approvalLimitAmount: z.number().positive("Approval limit must be greater than zero."),
+    approvalLimitAmount: z
+      .number()
+      .finite("Approval limit must be a finite number.")
+      .positive("Approval limit must be greater than zero.")
+      .max(100000000, "Approval limit must not exceed ₹10,00,00,000."),
     temporaryPassword: PasswordSchema,
   })
   .strict();

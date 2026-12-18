@@ -43,8 +43,8 @@ function createPrismaClient(): PrismaClient {
 
   const pool = new Pool({
     connectionString: connectionString || undefined,
-    max: 10,
-    idleTimeoutMillis: 30000,
+    max: 5,
+    idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 5000,
   });
 

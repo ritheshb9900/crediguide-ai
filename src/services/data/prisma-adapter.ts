@@ -20,23 +20,20 @@ export class PrismaLoanDataProvider implements ILoanDataProvider {
         where: { isActive: true },
         orderBy: { minAmount: "asc" },
       });
-      if (products.length > 0) {
-        return products.map((p) => ({
-          id: p.id,
-          productCode: p.productCode,
-          name: p.name,
-          description: p.description,
-          minAmount: toRequiredFinancialNumber(p.minAmount, "minAmount"),
-          maxAmount: toRequiredFinancialNumber(p.maxAmount, "maxAmount"),
-          minTenureMonths: p.minTenureMonths,
-          maxTenureMonths: p.maxTenureMonths,
-          minInterestRate: toRequiredFinancialNumber(p.minInterestRate, "minInterestRate"),
-          maxInterestRate: toRequiredFinancialNumber(p.maxInterestRate, "maxInterestRate"),
-          processingFeePercentage: toRequiredFinancialNumber(p.processingFeePercentage, "processingFeePercentage"),
-          isActive: p.isActive,
-        }));
-      }
-      return this.fallback.getLoanProducts();
+      return products.map((p) => ({
+        id: p.id,
+        productCode: p.productCode,
+        name: p.name,
+        description: p.description,
+        minAmount: toRequiredFinancialNumber(p.minAmount, "minAmount"),
+        maxAmount: toRequiredFinancialNumber(p.maxAmount, "maxAmount"),
+        minTenureMonths: p.minTenureMonths,
+        maxTenureMonths: p.maxTenureMonths,
+        minInterestRate: toRequiredFinancialNumber(p.minInterestRate, "minInterestRate"),
+        maxInterestRate: toRequiredFinancialNumber(p.maxInterestRate, "maxInterestRate"),
+        processingFeePercentage: toRequiredFinancialNumber(p.processingFeePercentage, "processingFeePercentage"),
+        isActive: p.isActive,
+      }));
     } catch (error) {
       console.warn("⚠️ Prisma DB unavailable, using synthetic catalog:", (error as Error).message);
       return this.fallback.getLoanProducts();
@@ -48,23 +45,23 @@ export class PrismaLoanDataProvider implements ILoanDataProvider {
       const p = await prisma.loanProduct.findUnique({
         where: { productCode: code },
       });
-      if (p) {
-        return {
-          id: p.id,
-          productCode: p.productCode,
-          name: p.name,
-          description: p.description,
-          minAmount: toRequiredFinancialNumber(p.minAmount, "minAmount"),
-          maxAmount: toRequiredFinancialNumber(p.maxAmount, "maxAmount"),
-          minTenureMonths: p.minTenureMonths,
-          maxTenureMonths: p.maxTenureMonths,
-          minInterestRate: toRequiredFinancialNumber(p.minInterestRate, "minInterestRate"),
-          maxInterestRate: toRequiredFinancialNumber(p.maxInterestRate, "maxInterestRate"),
-          processingFeePercentage: toRequiredFinancialNumber(p.processingFeePercentage, "processingFeePercentage"),
-          isActive: p.isActive,
-        };
+      if (!p) {
+        return null;
       }
-      return this.fallback.getLoanProductByCode(code);
+      return {
+        id: p.id,
+        productCode: p.productCode,
+        name: p.name,
+        description: p.description,
+        minAmount: toRequiredFinancialNumber(p.minAmount, "minAmount"),
+        maxAmount: toRequiredFinancialNumber(p.maxAmount, "maxAmount"),
+        minTenureMonths: p.minTenureMonths,
+        maxTenureMonths: p.maxTenureMonths,
+        minInterestRate: toRequiredFinancialNumber(p.minInterestRate, "minInterestRate"),
+        maxInterestRate: toRequiredFinancialNumber(p.maxInterestRate, "maxInterestRate"),
+        processingFeePercentage: toRequiredFinancialNumber(p.processingFeePercentage, "processingFeePercentage"),
+        isActive: p.isActive,
+      };
     } catch (error) {
       console.warn("⚠️ Prisma DB unavailable, using synthetic product:", (error as Error).message);
       return this.fallback.getLoanProductByCode(code);
@@ -77,23 +74,20 @@ export class PrismaLoanDataProvider implements ILoanDataProvider {
         where: { productId, isActive: true },
         orderBy: { weight: "desc" },
       });
-      if (rules.length > 0) {
-        return rules.map((r) => ({
-          id: r.id,
-          productId: r.productId,
-          ruleCode: r.ruleCode,
-          name: r.name,
-          description: r.description,
-          category: r.category,
-          operator: r.operator,
-          thresholdValue: r.thresholdValue,
-          weight: r.weight,
-          isMandatory: r.isMandatory,
-          errorMessage: r.errorMessage,
-          isActive: r.isActive,
-        }));
-      }
-      return this.fallback.getEligibilityRules(productId);
+      return rules.map((r) => ({
+        id: r.id,
+        productId: r.productId,
+        ruleCode: r.ruleCode,
+        name: r.name,
+        description: r.description,
+        category: r.category,
+        operator: r.operator,
+        thresholdValue: r.thresholdValue,
+        weight: r.weight,
+        isMandatory: r.isMandatory,
+        errorMessage: r.errorMessage,
+        isActive: r.isActive,
+      }));
     } catch (error) {
       console.warn("⚠️ Prisma DB unavailable, using synthetic rules:", (error as Error).message);
       return this.fallback.getEligibilityRules(productId);
@@ -105,18 +99,15 @@ export class PrismaLoanDataProvider implements ILoanDataProvider {
       const docs = await prisma.documentRequirement.findMany({
         where: { productId },
       });
-      if (docs.length > 0) {
-        return docs.map((d) => ({
-          id: d.id,
-          productId: d.productId,
-          documentType: d.documentType,
-          name: d.name,
-          description: d.description,
-          isMandatory: d.isMandatory,
-          employmentType: d.employmentType,
-        }));
-      }
-      return this.fallback.getDocumentRequirements(productId);
+      return docs.map((d) => ({
+        id: d.id,
+        productId: d.productId,
+        documentType: d.documentType,
+        name: d.name,
+        description: d.description,
+        isMandatory: d.isMandatory,
+        employmentType: d.employmentType,
+      }));
     } catch (error) {
       console.warn("⚠️ Prisma DB unavailable, using synthetic documents:", (error as Error).message);
       return this.fallback.getDocumentRequirements(productId);

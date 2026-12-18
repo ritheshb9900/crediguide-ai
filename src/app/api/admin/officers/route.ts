@@ -6,6 +6,54 @@ import { requireRole } from "@/lib/auth/rbac";
 import { hashPassword } from "@/lib/auth/password";
 import { OfficerProvisioningInputSchema } from "@/lib/auth/validation";
 import { requireCsrf } from "@/lib/auth/csrf";
+import { recordSessionAuditLog } from "@/lib/audit";
+import { toApplicationErrorResponse } from "@/lib/applicant/applications-server";
+import { AdminOfficerQuerySchema } from "@/lib/admin/governance";
+import { listBankOfficersForAdmin } from "@/lib/admin/governance-server";
+
+/**
+ * GET /api/admin/officers
+ *
+ * Lists internal Bank Officers with search, department/status filtering, pagination,
+ * and open assigned application workload counts. Restricted to BANK_ADMIN.
+ */
+export async function GET(request: Request) {
+  const auth = await requireRole(request, UserRole.BANK_ADMIN);
+  if (!auth.authorized) {
+    return auth.response;
+  }
+
+  try {
+    const url = new URL(request.url);
+    const parsed = AdminOfficerQuerySchema.safeParse({
+      search: url.searchParams.get("search") ?? undefined,
+      department: url.searchParams.get("department") ?? undefined,
+      isActive: url.searchParams.get("isActive") || undefined,
+      page: url.searchParams.get("page") || undefined,
+      pageSize: url.searchParams.get("pageSize") || undefined,
+    });
+
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return NextResponse.json(
+        {
+          success: false,
+          error: "VALIDATION_FAILED",
+          message: issue?.message || "Invalid officer directory query parameters.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const result = await listBankOfficersForAdmin(auth.context, parsed.data);
+    return NextResponse.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    return toApplicationErrorResponse(error, "Admin Officers Directory GET");
+  }
+}
 
 /**
  * POST /api/admin/officers
@@ -124,9 +172,28 @@ export async function POST(request: Request) {
           department: input.department,
           branchCode: input.branchCode || null,
           designation: input.designation,
-          approvalLimitAmount: new Prisma.Decimal(input.approvalLimitAmount),
+          approvalLimitAmount: new Prisma.Decimal(input.approvalLimitAmount.toFixed(2)),
         },
       });
+
+      await recordSessionAuditLog(
+        auth.context,
+        request,
+        {
+          action: "OFFICER_PROVISIONED",
+          entityType: "USER",
+          entityId: user.id,
+          details: {
+            officerEmail: user.email,
+            employeeCode: officerProfile.employeeCode,
+            department: officerProfile.department,
+            branchCode: officerProfile.branchCode,
+            designation: officerProfile.designation,
+            approvalLimitAmount: input.approvalLimitAmount,
+          },
+        },
+        tx
+      );
 
       return { user, officerProfile };
     });
