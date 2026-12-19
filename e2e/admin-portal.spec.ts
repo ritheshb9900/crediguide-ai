@@ -179,6 +179,17 @@ async function cleanupE2EAdminArtifacts(
           .map((r) => (r.assessmentId ? String(r.assessmentId) : null))
           .filter((x): x is string => Boolean(x));
 
+        if (assessmentIds.length > 0) {
+          await pool.query(
+            `DELETE FROM "assessment_criteria" WHERE "assessmentId" = ANY($1::text[]);`,
+            [assessmentIds]
+          );
+          await pool.query(
+            `DELETE FROM "eligibility_assessments" WHERE "id" = ANY($1::text[]);`,
+            [assessmentIds]
+          );
+        }
+
         if (appIds.length > 0) {
           const docRows = await pool.query(
             `SELECT "storageKey" FROM "uploaded_documents" WHERE "applicationId" = ANY($1::text[]);`,
@@ -206,17 +217,6 @@ async function cleanupE2EAdminArtifacts(
           await pool.query(
             `DELETE FROM "loan_applications" WHERE "id" = ANY($1::text[]);`,
             [appIds]
-          );
-        }
-
-        if (assessmentIds.length > 0) {
-          await pool.query(
-            `DELETE FROM "assessment_criteria" WHERE "assessmentId" = ANY($1::text[]);`,
-            [assessmentIds]
-          );
-          await pool.query(
-            `DELETE FROM "eligibility_assessments" WHERE "id" = ANY($1::text[]);`,
-            [assessmentIds]
           );
         }
       }

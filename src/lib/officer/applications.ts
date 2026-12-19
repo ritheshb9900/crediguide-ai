@@ -14,6 +14,27 @@ import {
 } from "@/lib/applicant/applications";
 import { toFinancialNumber, toRequiredFinancialNumber } from "@/lib/financial";
 import { calculateReducingBalanceEmi } from "@/services/eligibility/financial-math";
+import {
+  canOfficerReassessStatus,
+  detectAssessmentStaleness,
+  OFFICER_REASSESSABLE_STATUSES,
+  OfficerFinancialVerificationSchema,
+  OfficerReassessSchema,
+  resolveEffectiveApplicantProfile,
+  type OfficerFinancialVerificationInput,
+  type OfficerReassessInput,
+} from "@/lib/officer/reassessment";
+
+export {
+  canOfficerReassessStatus,
+  detectAssessmentStaleness,
+  OFFICER_REASSESSABLE_STATUSES,
+  OfficerFinancialVerificationSchema,
+  OfficerReassessSchema,
+  resolveEffectiveApplicantProfile,
+  type OfficerFinancialVerificationInput,
+  type OfficerReassessInput,
+};
 
 /**
  * Application statuses an assigned Bank Officer may filter or view (strictly excludes DRAFT).
@@ -385,10 +406,161 @@ export function serializeOfficerQueueItem(app: OfficerQueueRecord) {
   };
 }
 
+export interface OfficerVerificationRecord {
+  id: string;
+  applicationId: string;
+  verifiedByUserId: string;
+  verifiedMonthlyNetIncome: Prisma.Decimal | null;
+  verifiedExistingMonthlyEmi: Prisma.Decimal | null;
+  verifiedCreditScore: number | null;
+  verifiedEmploymentType: string | null;
+  verifiedEmployerName: string | null;
+  verifiedWorkExperienceYears: number | null;
+  verificationReason: string;
+  isActive: boolean;
+  verifiedAt: Date;
+  verifiedBy: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    officerProfile: {
+      employeeCode: string;
+      designation: string;
+      department: string;
+    } | null;
+  };
+}
+
+export interface OfficerAssessmentRecord {
+  id: string;
+  applicationId?: string | null;
+  triggeredByUserId?: string | null;
+  reassessmentReason?: string | null;
+  financialVerificationId?: string | null;
+  status: string;
+  requestedAmount: Prisma.Decimal;
+  requestedTenureMonths: number;
+  eligibleAmount: Prisma.Decimal | null;
+  indicativeInterestRate: Prisma.Decimal | null;
+  indicativeEmi: Prisma.Decimal | null;
+  foir: Prisma.Decimal | null;
+  confidenceScore: number | null;
+  riskTier: string | null;
+  summary: string;
+  disclaimer: string;
+  source: string;
+  createdAt: Date;
+  triggeredBy?: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    officerProfile: {
+      employeeCode: string;
+      designation: string;
+      department: string;
+    } | null;
+  } | null;
+  criteria: Array<{
+    id: string;
+    ruleId?: string | null;
+    criterionName: string;
+    criterionCategory: string;
+    passed: boolean;
+    actualValue: string;
+    expectedValue: string;
+    explanation: string;
+    isMandatory: boolean;
+  }>;
+}
+
+function serializeOfficerVerification(v: OfficerVerificationRecord) {
+  return {
+    id: v.id,
+    verifiedMonthlyNetIncome: toFinancialNumber(v.verifiedMonthlyNetIncome) ?? null,
+    verifiedExistingMonthlyEmi: toFinancialNumber(v.verifiedExistingMonthlyEmi) ?? null,
+    verifiedCreditScore: v.verifiedCreditScore ?? null,
+    verifiedEmploymentType: v.verifiedEmploymentType ?? null,
+    verifiedEmployerName: v.verifiedEmployerName ?? null,
+    verifiedWorkExperienceYears: v.verifiedWorkExperienceYears ?? null,
+    verificationReason: v.verificationReason,
+    isActive: v.isActive,
+    verifiedAt: v.verifiedAt.toISOString(),
+    verifiedBy: {
+      id: v.verifiedBy.id,
+      name: `${v.verifiedBy.firstName} ${v.verifiedBy.lastName}`.trim(),
+      employeeCode: v.verifiedBy.officerProfile?.employeeCode ?? null,
+      designation: v.verifiedBy.officerProfile?.designation ?? null,
+      department: v.verifiedBy.officerProfile?.department ?? null,
+    },
+  };
+}
+
+function serializeOfficerAssessment(
+  a: OfficerAssessmentRecord,
+  latestAssessmentId: string | null,
+  fallbackApplicant: {
+    monthlyNetIncome: Prisma.Decimal;
+    existingMonthlyEmi: Prisma.Decimal;
+  }
+) {
+  const indicativeEmiValue = toFinancialNumber(a.indicativeEmi) ?? null;
+  const resolvedFoir = resolvePersistedAssessmentFoir({
+    storedFoir: a.foir,
+    criteria: a.criteria,
+    applicant: fallbackApplicant,
+    indicativeEmi: indicativeEmiValue,
+  });
+
+  return {
+    id: a.id,
+    isLatest: latestAssessmentId !== null && a.id === latestAssessmentId,
+    status: a.status,
+    requestedAmount: toRequiredFinancialNumber(a.requestedAmount, "requestedAmount"),
+    requestedTenureMonths: a.requestedTenureMonths,
+    eligibleAmount: toFinancialNumber(a.eligibleAmount) ?? null,
+    indicativeInterestRate: toFinancialNumber(a.indicativeInterestRate) ?? null,
+    indicativeEmi: indicativeEmiValue,
+    foir: resolvedFoir.existingFoirPercentage,
+    existingFoirPercentage: resolvedFoir.existingFoirPercentage,
+    totalFoirPercentage: resolvedFoir.totalFoirPercentage,
+    confidenceScore: a.confidenceScore,
+    riskTier: a.riskTier,
+    riskScore: extractRiskScoreFromSummary(a.summary),
+    summary: stripRiskScorePrefix(a.summary),
+    disclaimer: a.disclaimer,
+    source: a.source,
+    reassessmentReason: a.reassessmentReason ?? null,
+    financialVerificationId: a.financialVerificationId ?? null,
+    triggeredBy: a.triggeredBy
+      ? {
+          id: a.triggeredBy.id,
+          name: `${a.triggeredBy.firstName} ${a.triggeredBy.lastName}`.trim(),
+          employeeCode: a.triggeredBy.officerProfile?.employeeCode ?? null,
+          designation: a.triggeredBy.officerProfile?.designation ?? null,
+          department: a.triggeredBy.officerProfile?.department ?? null,
+        }
+      : null,
+    createdAt: a.createdAt.toISOString(),
+    criteria: a.criteria.map((c) => ({
+      id: c.id,
+      ruleId: c.ruleId ?? null,
+      criterionName: c.criterionName,
+      criterionCategory: c.criterionCategory,
+      passed: c.passed,
+      actualValue: c.actualValue,
+      expectedValue: c.expectedValue,
+      explanation: c.explanation,
+      isMandatory: c.isMandatory,
+    })),
+  };
+}
+
 export interface OfficerDetailRecord {
   id: string;
   applicationNumber: string;
   status: ApplicationStatus;
+  assessmentId: string | null;
+  activeVerificationId?: string | null;
   requestedAmount: Prisma.Decimal;
   requestedTenureMonths: number;
   purpose: string | null;
@@ -432,6 +604,20 @@ export interface OfficerDetailRecord {
     maxInterestRate: Prisma.Decimal;
     processingFeePercentage: Prisma.Decimal;
     isActive: boolean;
+    rules: Array<{
+      id: string;
+      productId: string;
+      ruleCode: string;
+      name: string;
+      description: string;
+      category: string;
+      operator: string;
+      thresholdValue: string;
+      weight: number;
+      isMandatory: boolean;
+      errorMessage: string;
+      isActive: boolean;
+    }>;
     documentRequirements: Array<{
       id: string;
       documentType: string;
@@ -460,32 +646,10 @@ export interface OfficerDetailRecord {
       lastName: string;
     } | null;
   }>;
-  assessment: {
-    id: string;
-    status: string;
-    requestedAmount: Prisma.Decimal;
-    requestedTenureMonths: number;
-    eligibleAmount: Prisma.Decimal | null;
-    indicativeInterestRate: Prisma.Decimal | null;
-    indicativeEmi: Prisma.Decimal | null;
-    foir: Prisma.Decimal | null;
-    confidenceScore: number | null;
-    riskTier: string | null;
-    summary: string;
-    disclaimer: string;
-    source: string;
-    createdAt: Date;
-    criteria: Array<{
-      id: string;
-      criterionName: string;
-      criterionCategory: string;
-      passed: boolean;
-      actualValue: string;
-      expectedValue: string;
-      explanation: string;
-      isMandatory: boolean;
-    }>;
-  } | null;
+  assessment: OfficerAssessmentRecord | null;
+  assessments?: OfficerAssessmentRecord[];
+  activeVerification?: OfficerVerificationRecord | null;
+  financialVerifications?: OfficerVerificationRecord[];
   reviews: Array<{
     id: string;
     stage: ReviewStage;
@@ -549,11 +713,57 @@ export function serializeOfficerApplicationDetail(app: OfficerDetailRecord) {
   const allowedTransitions = (OFFICER_ALLOWED_TRANSITIONS[app.status] ?? []).filter(
     (target) => canOfficerTransitionStatus(app.status, target)
   );
+  const verificationHistory = app.financialVerifications ?? [];
+  const activeVerification =
+    app.activeVerification ??
+    verificationHistory.find((v) => v.isActive) ??
+    null;
+  const serializedActiveVerification = activeVerification
+    ? serializeOfficerVerification(activeVerification)
+    : null;
+  const staleness = detectAssessmentStaleness({
+    latestAssessment: app.assessment
+      ? {
+          id: app.assessment.id,
+          requestedAmount: app.assessment.requestedAmount,
+          requestedTenureMonths: app.assessment.requestedTenureMonths,
+          indicativeInterestRate: app.assessment.indicativeInterestRate,
+          financialVerificationId: app.assessment.financialVerificationId ?? null,
+          createdAt: app.assessment.createdAt,
+          criteria: app.assessment.criteria.map((c) => ({
+            ruleId: c.ruleId ?? null,
+            criterionName: c.criterionName,
+            criterionCategory: c.criterionCategory,
+            actualValue: c.actualValue,
+            expectedValue: c.expectedValue,
+            isMandatory: c.isMandatory,
+          })),
+        }
+      : null,
+    applicant: app.applicant,
+    activeVerification,
+    applicationRequestedAmount: app.requestedAmount,
+    applicationRequestedTenureMonths: app.requestedTenureMonths,
+    product: app.product,
+  });
+  const canOperateReassessment = canOfficerReassessStatus(app.status);
+
+  const assessmentHistorySource =
+    app.assessments && app.assessments.length > 0
+      ? app.assessments
+      : app.assessment
+      ? [app.assessment]
+      : [];
 
   return {
     id: app.id,
     applicationNumber: app.applicationNumber,
     status: app.status,
+    assessmentId: app.assessmentId,
+    activeVerificationId: app.activeVerificationId ?? activeVerification?.id ?? null,
+    canVerifyFinancials: canOperateReassessment,
+    canReassess: canOperateReassessment,
+    staleness,
     requestedAmount,
     requestedTenureMonths: app.requestedTenureMonths,
     purpose: app.purpose,
@@ -640,49 +850,40 @@ export function serializeOfficerApplicationDetail(app: OfficerDetailRecord) {
     })),
     assessment: app.assessment
       ? (() => {
-          const indicativeEmiValue =
-            toFinancialNumber(app.assessment.indicativeEmi) ?? null;
-          const resolvedFoir = resolvePersistedAssessmentFoir({
-            storedFoir: app.assessment.foir,
-            criteria: app.assessment.criteria,
-            applicant: app.applicant,
-            indicativeEmi: indicativeEmiValue,
-          });
-          return {
-            id: app.assessment.id,
-            status: app.assessment.status,
-            requestedAmount: toRequiredFinancialNumber(
-              app.assessment.requestedAmount,
-              "requestedAmount"
-            ),
-            requestedTenureMonths: app.assessment.requestedTenureMonths,
-            eligibleAmount: toFinancialNumber(app.assessment.eligibleAmount) ?? null,
-            indicativeInterestRate:
-              toFinancialNumber(app.assessment.indicativeInterestRate) ?? null,
-            indicativeEmi: indicativeEmiValue,
-            foir: resolvedFoir.existingFoirPercentage,
-            existingFoirPercentage: resolvedFoir.existingFoirPercentage,
-            totalFoirPercentage: resolvedFoir.totalFoirPercentage,
-            confidenceScore: app.assessment.confidenceScore,
-            riskTier: app.assessment.riskTier,
-            riskScore: extractRiskScoreFromSummary(app.assessment.summary),
-            summary: stripRiskScorePrefix(app.assessment.summary),
-            disclaimer: app.assessment.disclaimer,
-            source: app.assessment.source,
-            createdAt: app.assessment.createdAt.toISOString(),
-            criteria: app.assessment.criteria.map((c) => ({
-              id: c.id,
-              criterionName: c.criterionName,
-              criterionCategory: c.criterionCategory,
-              passed: c.passed,
-              actualValue: c.actualValue,
-              expectedValue: c.expectedValue,
-              explanation: c.explanation,
-              isMandatory: c.isMandatory,
-            })),
-          };
+          const currentVer = app.assessment.financialVerificationId
+            ? verificationHistory.find(
+                (v) => v.id === app.assessment?.financialVerificationId
+              )
+            : undefined;
+          return serializeOfficerAssessment(
+            app.assessment,
+            app.assessment.id,
+            {
+              monthlyNetIncome:
+                currentVer?.verifiedMonthlyNetIncome ??
+                app.applicant.monthlyNetIncome,
+              existingMonthlyEmi:
+                currentVer?.verifiedExistingMonthlyEmi ??
+                app.applicant.existingMonthlyEmi,
+            }
+          );
         })()
       : null,
+    assessments: assessmentHistorySource.map((hist) => {
+      const matchedVer = hist.financialVerificationId
+        ? verificationHistory.find((v) => v.id === hist.financialVerificationId)
+        : undefined;
+      const foirFallback = {
+        monthlyNetIncome:
+          matchedVer?.verifiedMonthlyNetIncome ?? app.applicant.monthlyNetIncome,
+        existingMonthlyEmi:
+          matchedVer?.verifiedExistingMonthlyEmi ??
+          app.applicant.existingMonthlyEmi,
+      };
+      return serializeOfficerAssessment(hist, app.assessmentId, foirFallback);
+    }),
+    activeVerification: serializedActiveVerification,
+    financialVerifications: verificationHistory.map(serializeOfficerVerification),
     reviews: app.reviews.map((rev) => ({
       id: rev.id,
       stage: rev.stage,

@@ -234,6 +234,22 @@ async function cleanupE2EApplicationsAndUser(email: string): Promise<void> {
         .map((r) => (r.assessmentId ? String(r.assessmentId) : null))
         .filter((v): v is string => Boolean(v));
 
+      if (linkedAssessmentIds.length > 0) {
+        await pool.query(
+          `DELETE FROM "assessment_criteria" WHERE "assessmentId" = ANY($1::text[]);`,
+          [linkedAssessmentIds]
+        );
+        await pool.query(
+          `DELETE FROM "eligibility_assessments" WHERE "id" = ANY($1::text[]);`,
+          [linkedAssessmentIds]
+        );
+      }
+
+      await pool.query(
+        `DELETE FROM "eligibility_assessments" WHERE "applicantId" = ANY($1::text[]);`,
+        [applicantIds]
+      );
+
       if (appIds.length > 0) {
         const docsRes = await pool.query(
           `SELECT "storageKey" FROM "uploaded_documents" WHERE "applicationId" = ANY($1::text[]);`,
@@ -266,22 +282,6 @@ async function cleanupE2EApplicationsAndUser(email: string): Promise<void> {
           [appIds]
         );
       }
-
-      if (linkedAssessmentIds.length > 0) {
-        await pool.query(
-          `DELETE FROM "assessment_criteria" WHERE "assessmentId" = ANY($1::text[]);`,
-          [linkedAssessmentIds]
-        );
-        await pool.query(
-          `DELETE FROM "eligibility_assessments" WHERE "id" = ANY($1::text[]);`,
-          [linkedAssessmentIds]
-        );
-      }
-
-      await pool.query(
-        `DELETE FROM "eligibility_assessments" WHERE "applicantId" = ANY($1::text[]);`,
-        [applicantIds]
-      );
     }
 
     if (userIds.length > 0) {

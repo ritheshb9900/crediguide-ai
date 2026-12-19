@@ -766,6 +766,20 @@ async function runTests() {
     // Cleanup ONLY crediguide_e2e_db artifacts created by this run
     const finalDb = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
     if (finalDb[0]?.db === "crediguide_e2e_db") {
+      if (createdAssessmentIds.length > 0 || createdApplicantIds.length > 0) {
+        await prisma.eligibilityAssessment.deleteMany({
+          where: {
+            OR: [
+              ...(createdAssessmentIds.length > 0
+                ? [{ id: { in: createdAssessmentIds } }]
+                : []),
+              ...(createdApplicantIds.length > 0
+                ? [{ applicantId: { in: createdApplicantIds } }]
+                : []),
+            ],
+          },
+        });
+      }
       if (createdApplicationIds.length > 0) {
         const docs = await prisma.uploadedDocument.findMany({
           where: { applicationId: { in: createdApplicationIds } },
@@ -788,11 +802,6 @@ async function runTests() {
         });
         await prisma.loanApplication.deleteMany({
           where: { id: { in: createdApplicationIds } },
-        });
-      }
-      if (createdAssessmentIds.length > 0) {
-        await prisma.eligibilityAssessment.deleteMany({
-          where: { id: { in: createdAssessmentIds } },
         });
       }
       if (createdProductIds.length > 0) {

@@ -43,11 +43,25 @@ import {
   OfficerReviewHistoryItem,
 } from "@/components/officer/officer-review-panel";
 import { OfficerTransitionPanel } from "@/components/officer/officer-transition-panel";
+import {
+  OfficerReassessmentPanel,
+  OfficerAssessmentHistoryItem,
+  OfficerVerificationItem,
+} from "@/components/officer/officer-reassessment-panel";
 
 interface OfficerApplicationDetail {
   id: string;
   applicationNumber: string;
   status: string;
+  assessmentId?: string | null;
+  activeVerificationId?: string | null;
+  canVerifyFinancials?: boolean;
+  canReassess?: boolean;
+  staleness?: {
+    isStale: boolean;
+    reasons: string[];
+    checkedAt: string;
+  };
   requestedAmount: number;
   requestedTenureMonths: number;
   purpose: string | null;
@@ -86,31 +100,10 @@ interface OfficerApplicationDetail {
     documentRequirements: OfficerRequirementItem[];
   };
   documents: OfficerDocumentItem[];
-  assessment: {
-    id: string;
-    status: string;
-    eligibleAmount: number | null;
-    indicativeInterestRate: number | null;
-    indicativeEmi: number | null;
-    foir: number | null;
-    existingFoirPercentage?: number | null;
-    totalFoirPercentage?: number | null;
-    confidenceScore?: number | null;
-    riskTier: string | null;
-    riskScore?: number | null;
-    summary: string;
-    disclaimer: string;
-    criteria: Array<{
-      id: string;
-      criterionName: string;
-      criterionCategory?: string;
-      passed: boolean;
-      actualValue: string;
-      expectedValue: string;
-      explanation: string;
-      isMandatory?: boolean;
-    }>;
-  } | null;
+  assessment: OfficerAssessmentHistoryItem | null;
+  assessments?: OfficerAssessmentHistoryItem[];
+  activeVerification?: OfficerVerificationItem | null;
+  financialVerifications?: OfficerVerificationItem[];
   reviews: OfficerReviewHistoryItem[];
   statusHistory: Array<{
     id: string;
@@ -570,6 +563,40 @@ export default function OfficerApplicationWorkspacePage() {
         applicationStatus={application.status}
         documents={application.documents}
         requirements={application.product.documentRequirements}
+        onUpdated={handleUpdatedApplication}
+        onError={(m) => setActionError(m || null)}
+        onSuccess={(m) => setActionSuccess(m || null)}
+      />
+
+      {/* Officer Intelligence: Financial Verification, Staleness & Reassessment History */}
+      <OfficerReassessmentPanel
+        applicationId={application.id}
+        canVerifyFinancials={Boolean(application.canVerifyFinancials)}
+        canReassess={Boolean(application.canReassess)}
+        declaredApplicant={{
+          monthlyNetIncome: application.applicant.monthlyNetIncome,
+          existingMonthlyEmi: application.applicant.existingMonthlyEmi,
+          creditScore: application.applicant.creditScore,
+          employmentType: application.applicant.employmentType,
+          employerName: application.applicant.employerName,
+          workExperienceYears: application.applicant.workExperienceYears,
+        }}
+        activeVerification={application.activeVerification ?? null}
+        financialVerifications={application.financialVerifications ?? []}
+        staleness={
+          application.staleness ?? {
+            isStale: false,
+            reasons: [],
+            checkedAt: application.updatedAt,
+          }
+        }
+        assessments={
+          application.assessments && application.assessments.length > 0
+            ? application.assessments
+            : application.assessment
+            ? [application.assessment]
+            : []
+        }
         onUpdated={handleUpdatedApplication}
         onError={(m) => setActionError(m || null)}
         onSuccess={(m) => setActionSuccess(m || null)}

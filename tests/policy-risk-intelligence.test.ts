@@ -758,23 +758,6 @@ async function runSuite() {
 
     await fs.rm(TEST_STORAGE_ROOT, { recursive: true, force: true }).catch(() => {});
 
-    if (createdApplicationIds.length > 0) {
-      await prisma.auditLog.deleteMany({
-        where: { entityId: { in: [...createdApplicationIds, ...createdProductIds] } },
-      });
-      await prisma.applicationStatusHistory.deleteMany({
-        where: { applicationId: { in: createdApplicationIds } },
-      });
-      await prisma.applicationReview.deleteMany({
-        where: { applicationId: { in: createdApplicationIds } },
-      });
-      await prisma.uploadedDocument.deleteMany({
-        where: { applicationId: { in: createdApplicationIds } },
-      });
-      await prisma.loanApplication.deleteMany({
-        where: { id: { in: createdApplicationIds } },
-      });
-    }
     if (createdAssessmentIds.length > 0 || createdApplicantIds.length > 0) {
       await prisma.assessmentCriterion.deleteMany({
         where: {
@@ -801,6 +784,23 @@ async function runSuite() {
               : []),
           ],
         },
+      });
+    }
+    if (createdApplicationIds.length > 0) {
+      await prisma.auditLog.deleteMany({
+        where: { entityId: { in: [...createdApplicationIds, ...createdProductIds] } },
+      });
+      await prisma.applicationStatusHistory.deleteMany({
+        where: { applicationId: { in: createdApplicationIds } },
+      });
+      await prisma.applicationReview.deleteMany({
+        where: { applicationId: { in: createdApplicationIds } },
+      });
+      await prisma.uploadedDocument.deleteMany({
+        where: { applicationId: { in: createdApplicationIds } },
+      });
+      await prisma.loanApplication.deleteMany({
+        where: { id: { in: createdApplicationIds } },
       });
     }
     if (createdProductIds.length > 0) {

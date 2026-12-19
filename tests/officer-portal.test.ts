@@ -1160,6 +1160,23 @@ async function runSuite() {
 
     await fs.rm(TEST_STORAGE_ROOT, { recursive: true, force: true }).catch(() => {});
 
+    const safeApplicantIds = createdApplicantIds.filter(
+      (id) => !id.startsWith("demo-app-")
+    );
+    if (createdAssessmentIds.length > 0 || safeApplicantIds.length > 0) {
+      await prisma.eligibilityAssessment.deleteMany({
+        where: {
+          OR: [
+            ...(createdAssessmentIds.length > 0
+              ? [{ id: { in: createdAssessmentIds } }]
+              : []),
+            ...(safeApplicantIds.length > 0
+              ? [{ applicantId: { in: safeApplicantIds } }]
+              : []),
+          ],
+        },
+      });
+    }
     if (createdApplicationIds.length > 0) {
       await prisma.applicationReview.deleteMany({
         where: { applicationId: { in: createdApplicationIds } },
@@ -1174,11 +1191,6 @@ async function runSuite() {
         where: { id: { in: createdApplicationIds } },
       });
     }
-    if (createdAssessmentIds.length > 0) {
-      await prisma.eligibilityAssessment.deleteMany({
-        where: { id: { in: createdAssessmentIds } },
-      });
-    }
     if (createdUserIds.length > 0) {
       await prisma.auditLog.deleteMany({
         where: { actorId: { in: createdUserIds } },
@@ -1190,9 +1202,6 @@ async function runSuite() {
         where: { userId: { in: createdUserIds } },
       });
     }
-    const safeApplicantIds = createdApplicantIds.filter(
-      (id) => !id.startsWith("demo-app-")
-    );
     if (safeApplicantIds.length > 0) {
       await prisma.applicant.deleteMany({
         where: { id: { in: safeApplicantIds } },

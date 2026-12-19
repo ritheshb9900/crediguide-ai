@@ -156,6 +156,10 @@ async function createAssignedApplicationInE2E(params: {
 
     const applicantId = String(appRes.rows[0].id);
     const officerUserId = String(offRes.rows[0].id);
+    await pool.query(
+      `UPDATE "applicants" SET "age" = COALESCE("age", 31), "creditScore" = COALESCE("creditScore", 740) WHERE "id" = $1;`,
+      [applicantId]
+    );
     const applicationId = crypto.randomUUID();
     const assessmentId = crypto.randomUUID();
     const applicationNumber = `CG-APP-202612-${crypto.randomInt(1000, 9999)}`;
@@ -257,6 +261,21 @@ async function cleanupE2EOfficerDataForEmails(emails: string[]): Promise<void> {
           .map((r) => (r.assessmentId ? String(r.assessmentId) : null))
           .filter((x): x is string => Boolean(x));
 
+        if (appIds.length > 0 || assessmentIds.length > 0) {
+          await pool.query(
+            `DELETE FROM "assessment_criteria" WHERE "assessmentId" IN (
+               SELECT "id" FROM "eligibility_assessments"
+               WHERE ("applicationId" = ANY($1::text[]) OR "id" = ANY($2::text[]))
+             );`,
+            [appIds, assessmentIds]
+          );
+          await pool.query(
+            `DELETE FROM "eligibility_assessments"
+             WHERE "applicationId" = ANY($1::text[]) OR "id" = ANY($2::text[]);`,
+            [appIds, assessmentIds]
+          );
+        }
+
         if (appIds.length > 0) {
           const docRows = await pool.query(
             `SELECT "storageKey" FROM "uploaded_documents" WHERE "applicationId" = ANY($1::text[]);`,
@@ -267,6 +286,11 @@ async function cleanupE2EOfficerDataForEmails(emails: string[]): Promise<void> {
               storageKeys.push(d.storageKey);
             }
           }
+
+          await pool.query(
+            `DELETE FROM "application_financial_verifications" WHERE "applicationId" = ANY($1::text[]);`,
+            [appIds]
+          );
 
           await pool.query(
             `DELETE FROM "application_reviews" WHERE "applicationId" = ANY($1::text[]);`,
@@ -287,17 +311,6 @@ async function cleanupE2EOfficerDataForEmails(emails: string[]): Promise<void> {
           await pool.query(
             `DELETE FROM "loan_applications" WHERE "id" = ANY($1::text[]);`,
             [appIds]
-          );
-        }
-
-        if (assessmentIds.length > 0) {
-          await pool.query(
-            `DELETE FROM "assessment_criteria" WHERE "assessmentId" = ANY($1::text[]);`,
-            [assessmentIds]
-          );
-          await pool.query(
-            `DELETE FROM "eligibility_assessments" WHERE "id" = ANY($1::text[]);`,
-            [assessmentIds]
           );
         }
       }
@@ -576,6 +589,30 @@ test.describe("Phase 4D — Bank Officer Portal Browser E2E", () => {
     await expect(
       page.getByText(/Application transitioned to UNDER_REVIEW/i)
     ).toBeVisible({ timeout: 10000 });
+
+    // 6b. Record verified financials & trigger deterministic reassessment in browser
+    await page.getByRole("button", { name: "Record Verified Financials" }).click();
+    await page.locator("#ver-income").fill("105000");
+    await page.locator("#ver-score").fill("790");
+    await page
+      .locator("#ver-reason")
+      .fill("Verified Form 16 income ₹1,05,000 and bureau score 790.");
+    await page.getByRole("button", { name: "Save Verified Values" }).click();
+    await expect(
+      page.getByText(/Officer financial verification saved without altering applicant-declared profile/i)
+    ).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Potentially Stale/i)).toBeVisible();
+
+    await page
+      .locator("#reassessment-reason")
+      .fill("Re-assessing with verified income and credit score before sanction");
+    await page.getByRole("button", { name: "Trigger Reassessment" }).click();
+    await expect(
+      page.getByText(/Deterministic reassessment completed and recorded in assessment history/i)
+    ).toBeVisible({ timeout: 10000 });
+    await expect(
+      page.getByText(/Eligibility Assessment History \(2\)/i)
+    ).toBeVisible();
 
     await page.locator("#transition-target").selectOption("APPROVED");
     await page.locator("#transition-reason").fill("Sanctioned within officer authority limit");

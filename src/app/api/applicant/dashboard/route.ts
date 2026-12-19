@@ -100,10 +100,11 @@ export async function GET(request: Request) {
       }
     }
 
-    // 6. Query Recent Eligibility Assessments
+    // 6. Query Recent Applicant Eligibility Assessments (strictly exclude officer internal reassessments)
     const assessments = await prisma.eligibilityAssessment.findMany({
       where: {
         applicantId: applicant.id,
+        triggeredByUserId: null,
       },
       include: {
         product: {
@@ -164,7 +165,7 @@ export async function GET(request: Request) {
         eligibleAmount: toFinancialNumber(a.eligibleAmount),
         indicativeInterestRate: toFinancialNumber(a.indicativeInterestRate),
         indicativeEmi: toFinancialNumber(a.indicativeEmi),
-        summary: a.summary,
+        summary: a.summary.replace(/^\[Risk Score:[^\]]+\]\s*/i, ""),
         createdAt: a.createdAt,
       })),
     });

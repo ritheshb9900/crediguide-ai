@@ -870,6 +870,7 @@ export async function submitLoanApplication(params: {
       data: {
         applicantId: application.applicantId,
         productId: application.productId,
+        applicationId: application.id,
         requestedAmount: new Prisma.Decimal(requestedAmount.toFixed(2)),
         requestedTenureMonths: application.requestedTenureMonths,
         status: evaluation.status,

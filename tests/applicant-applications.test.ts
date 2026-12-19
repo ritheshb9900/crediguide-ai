@@ -1636,18 +1636,6 @@ async function runSuite() {
     // Remove ONLY this test run's isolated storage directory
     await fs.rm(TEST_STORAGE_ROOT, { recursive: true, force: true }).catch(() => {});
 
-    // Clean up ONLY records created by this test run
-    if (createdApplicationIds.length > 0) {
-      await prisma.applicationStatusHistory.deleteMany({
-        where: { applicationId: { in: createdApplicationIds } },
-      });
-      await prisma.uploadedDocument.deleteMany({
-        where: { applicationId: { in: createdApplicationIds } },
-      });
-      await prisma.loanApplication.deleteMany({
-        where: { id: { in: createdApplicationIds } },
-      });
-    }
     const safeApplicantIds = createdApplicantIds.filter(
       (id) => !id.startsWith("demo-app-")
     );
@@ -1663,6 +1651,17 @@ async function runSuite() {
               : []),
           ],
         },
+      });
+    }
+    if (createdApplicationIds.length > 0) {
+      await prisma.applicationStatusHistory.deleteMany({
+        where: { applicationId: { in: createdApplicationIds } },
+      });
+      await prisma.uploadedDocument.deleteMany({
+        where: { applicationId: { in: createdApplicationIds } },
+      });
+      await prisma.loanApplication.deleteMany({
+        where: { id: { in: createdApplicationIds } },
       });
     }
     if (createdProductIds.length > 0) {

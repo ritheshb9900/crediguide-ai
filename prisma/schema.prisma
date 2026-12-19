@@ -95,11 +95,13 @@ model User {
   officerProfile      OfficerProfile?
 
   // Relations
-  assignedApplications LoanApplication[]          @relation("OfficerAssignedApplications")
-  conductedReviews     ApplicationReview[]        @relation("OfficerReviews")
-  verifiedDocuments    UploadedDocument[]         @relation("OfficerVerifiedDocuments")
-  statusChanges        ApplicationStatusHistory[] @relation("StatusChangeActor")
-  auditLogs            AuditLog[]                 @relation("UserAuditLogs")
+  assignedApplications   LoanApplication[]                  @relation("OfficerAssignedApplications")
+  conductedReviews       ApplicationReview[]                @relation("OfficerReviews")
+  verifiedDocuments      UploadedDocument[]                 @relation("OfficerVerifiedDocuments")
+  statusChanges          ApplicationStatusHistory[]         @relation("StatusChangeActor")
+  triggeredAssessments   EligibilityAssessment[]            @relation("OfficerTriggeredAssessments")
+  financialVerifications ApplicationFinancialVerification[] @relation("OfficerFinancialVerifications")
+  auditLogs              AuditLog[]                         @relation("UserAuditLogs")
   sessions             UserSession[]
   passwordResetTokens  PasswordResetToken[]
   emailTokens          EmailVerificationToken[]
@@ -254,32 +256,42 @@ model EligibilityRule {
 }
 
 model EligibilityAssessment {
-  id                     String                @id @default(uuid())
-  applicantId            String?
-  productId              String
-  requestedAmount        Decimal               @db.Decimal(14, 2)
-  requestedTenureMonths  Int
-  status                 String                // ELIGIBLE, CONDITIONAL, NOT_ELIGIBLE
-  eligibleAmount         Decimal?              @db.Decimal(14, 2)
-  indicativeInterestRate Decimal?              @db.Decimal(5, 2)
-  indicativeEmi          Decimal?              @db.Decimal(14, 2)
-  foir                   Decimal?              @db.Decimal(5, 2)
-  confidenceScore        Float?
-  riskTier               String?               // LOW, MODERATE, HIGH
-  summary                String
-  disclaimer             String                @default("This is a preliminary, indicative loan eligibility assessment and does NOT constitute a formal loan approval, commitment, or credit offer.")
-  source                 String                @default("CHATBOT") // CHATBOT, PORTAL, CSV_IMPORT, EXTERNAL_API
-  createdAt              DateTime              @default(now())
-  updatedAt              DateTime              @updatedAt
+  id                      String                            @id @default(uuid())
+  applicantId             String?
+  productId               String
+  applicationId           String?                           // Nullable so standalone chatbot/API checks stay valid
+  triggeredByUserId       String?                           // NULL for applicant/standalone checks; officer userId on reassessment
+  reassessmentReason      String?
+  financialVerificationId String?                           // Verified financial snapshot active during reassessment (if any)
+  requestedAmount         Decimal                           @db.Decimal(14, 2)
+  requestedTenureMonths   Int
+  status                  String                            // ELIGIBLE, CONDITIONAL, NOT_ELIGIBLE
+  eligibleAmount          Decimal?                          @db.Decimal(14, 2)
+  indicativeInterestRate  Decimal?                          @db.Decimal(5, 2)
+  indicativeEmi           Decimal?                          @db.Decimal(14, 2)
+  foir                    Decimal?                          @db.Decimal(5, 2)
+  confidenceScore         Float?
+  riskTier                String?                           // LOW, MODERATE, HIGH
+  summary                 String
+  disclaimer              String                            @default("This is a preliminary, indicative loan eligibility assessment and does NOT constitute a formal loan approval, commitment, or credit offer.")
+  source                  String                            @default("CHATBOT") // CHATBOT, PORTAL, OFFICER_REASSESSMENT, CSV_IMPORT, EXTERNAL_API
+  createdAt               DateTime                          @default(now())
+  updatedAt               DateTime                          @updatedAt
 
-  applicant              Applicant?            @relation(fields: [applicantId], references: [id], onDelete: SetNull)
-  product                LoanProduct           @relation(fields: [productId], references: [id], onDelete: Restrict)
-  application            LoanApplication?
-  criteria               AssessmentCriterion[]
+  applicant               Applicant?                        @relation(fields: [applicantId], references: [id], onDelete: SetNull)
+  product                 LoanProduct                       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  application             LoanApplication?                  @relation("CurrentApplicationAssessment")
+  loanApplication         LoanApplication?                  @relation("ApplicationAssessmentHistory", fields: [applicationId], references: [id], onDelete: Restrict)
+  triggeredBy             User?                             @relation("OfficerTriggeredAssessments", fields: [triggeredByUserId], references: [id], onDelete: SetNull)
+  financialVerification   ApplicationFinancialVerification? @relation("AssessmentFinancialVerification", fields: [financialVerificationId], references: [id], onDelete: Restrict)
+  criteria                AssessmentCriterion[]
 
   @@index([applicantId])
   @@index([productId])
   @@index([status])
+  @@index([applicationId, createdAt])
+  @@index([triggeredByUserId])
+  @@index([financialVerificationId])
   @@map("eligibility_assessments")
 }
 
@@ -331,7 +343,8 @@ model LoanApplication {
   applicationNumber     String            @unique // e.g. "CG-APP-202611-0001"
   applicantId           String
   productId             String
-  assessmentId          String?           @unique // Optional link to initial chatbot assessment
+  assessmentId          String?           @unique // Latest/current assessment pointer
+  activeVerificationId  String?           @unique // Enforces at most one active financial verification per application
   assignedOfficerId     String?
   requestedAmount       Decimal           @db.Decimal(14, 2)
   requestedTenureMonths Int
@@ -348,19 +361,46 @@ model LoanApplication {
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
 
-  applicant             Applicant         @relation(fields: [applicantId], references: [id], onDelete: Restrict)
-  product               LoanProduct       @relation(fields: [productId], references: [id], onDelete: Restrict)
-  assessment            EligibilityAssessment? @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
-  assignedOfficer       User?             @relation("OfficerAssignedApplications", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
-  documents             UploadedDocument[]
-  reviews               ApplicationReview[]
-  statusHistory         ApplicationStatusHistory[]
+  applicant              Applicant                        @relation(fields: [applicantId], references: [id], onDelete: Restrict)
+  product                LoanProduct                      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  assessment             EligibilityAssessment?           @relation("CurrentApplicationAssessment", fields: [assessmentId], references: [id], onDelete: SetNull)
+  assessments            EligibilityAssessment[]          @relation("ApplicationAssessmentHistory")
+  activeVerification     ApplicationFinancialVerification? @relation("CurrentApplicationFinancialVerification", fields: [activeVerificationId], references: [id], onDelete: SetNull)
+  financialVerifications ApplicationFinancialVerification[] @relation("ApplicationFinancialVerifications")
+  assignedOfficer        User?                            @relation("OfficerAssignedApplications", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
+  documents              UploadedDocument[]
+  reviews                ApplicationReview[]
+  statusHistory          ApplicationStatusHistory[]
 
   @@index([applicantId, status])
   @@index([assignedOfficerId, status])
   @@index([status])
   @@index([createdAt])
   @@map("loan_applications")
+}
+
+model ApplicationFinancialVerification {
+  id                          String                  @id @default(uuid())
+  applicationId               String
+  verifiedByUserId            String
+  verifiedMonthlyNetIncome    Decimal?                @db.Decimal(14, 2)
+  verifiedExistingMonthlyEmi  Decimal?                @db.Decimal(14, 2)
+  verifiedCreditScore         Int?
+  verifiedEmploymentType      String?
+  verifiedEmployerName        String?
+  verifiedWorkExperienceYears Float?
+  verificationReason          String
+  isActive                    Boolean                 @default(true)
+  verifiedAt                  DateTime                @default(now())
+
+  application                 LoanApplication         @relation("ApplicationFinancialVerifications", fields: [applicationId], references: [id], onDelete: Restrict)
+  activeForApplication        LoanApplication?        @relation("CurrentApplicationFinancialVerification")
+  verifiedBy                  User                    @relation("OfficerFinancialVerifications", fields: [verifiedByUserId], references: [id], onDelete: Restrict)
+  assessments                 EligibilityAssessment[] @relation("AssessmentFinancialVerification")
+
+  @@index([applicationId, isActive, verifiedAt])
+  @@index([verifiedByUserId])
+  @@map("application_financial_verifications")
 }
 
 model UploadedDocument {
