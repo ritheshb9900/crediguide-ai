@@ -6,6 +6,13 @@ import {
 } from "@/generated/prisma/client";
 import { toFinancialNumber, toRequiredFinancialNumber } from "@/lib/financial";
 import { OptionalIndianPhoneSchema } from "@/lib/auth/validation";
+import {
+  SUPPORTED_RULE_CODES,
+  SUPPORTED_RULE_OPERATORS,
+  validatePolicyRuleDefinition,
+  type SupportedRuleCode,
+  type SupportedRuleOperator,
+} from "@/services/eligibility/policy-rules";
 
 export const MAX_ADMIN_MONETARY_AMOUNT = 100_000_000; // ₹10 Cr Decimal(14, 2) ceiling
 
@@ -21,25 +28,12 @@ export const ADMIN_ASSIGNABLE_APPLICATION_STATUSES = [
   ApplicationStatus.RECOMMENDED,
 ] as const;
 
-export const SUPPORTED_RULE_CODES = [
-  "AGE_RANGE",
-  "MIN_INCOME",
-  "MAX_FOIR",
-  "TENURE_RANGE",
-  "EMPLOYMENT_TYPE",
-  "MIN_CREDIT_SCORE",
-] as const;
-
-export type SupportedRuleCode = (typeof SUPPORTED_RULE_CODES)[number];
-
-export const SUPPORTED_RULE_OPERATORS = [
-  "BETWEEN",
-  "GTE",
-  "LTE",
-  "IN",
-] as const;
-
-export type SupportedRuleOperator = (typeof SUPPORTED_RULE_OPERATORS)[number];
+export {
+  SUPPORTED_RULE_CODES,
+  SUPPORTED_RULE_OPERATORS,
+  type SupportedRuleCode,
+  type SupportedRuleOperator,
+};
 
 export const SUPPORTED_DOCUMENT_TYPES = [
   "IDENTITY_PROOF",
@@ -57,18 +51,6 @@ export const SUPPORTED_DOC_EMPLOYMENT_APPLICABILITY = [
   "SALARIED",
   "SELF_EMPLOYED",
 ] as const;
-
-const RULE_CONFIG_BY_CODE: Record<
-  SupportedRuleCode,
-  { category: string; operator: SupportedRuleOperator }
-> = {
-  AGE_RANGE: { category: "AGE", operator: "BETWEEN" },
-  MIN_INCOME: { category: "INCOME", operator: "GTE" },
-  MAX_FOIR: { category: "FOIR", operator: "LTE" },
-  TENURE_RANGE: { category: "TENURE", operator: "BETWEEN" },
-  EMPLOYMENT_TYPE: { category: "EMPLOYMENT", operator: "IN" },
-  MIN_CREDIT_SCORE: { category: "CREDIT_SCORE", operator: "GTE" },
-};
 
 const optionalTrimmed = (maxLen: number) =>
   z.preprocess((val) => {
@@ -93,120 +75,18 @@ const nullableTrimmed = (maxLen: number) =>
 
 /**
  * Validates eligibility ruleCode, operator, and thresholdValue formats against the
- * deterministic engine (`src/services/eligibility/engine.ts`).
+ * deterministic engine (`src/services/eligibility/policy-rules.ts`).
  */
 export function validateRuleConfiguration(params: {
   ruleCode: SupportedRuleCode;
   operator: SupportedRuleOperator;
   thresholdValue: string;
 }): { isValid: true; category: string } | { isValid: false; message: string } {
-  const spec = RULE_CONFIG_BY_CODE[params.ruleCode];
-  if (!spec) {
-    return { isValid: false, message: `Unsupported ruleCode '${params.ruleCode}'.` };
+  const result = validatePolicyRuleDefinition(params);
+  if (!result.isValid) {
+    return { isValid: false, message: result.message };
   }
-
-  if (params.operator !== spec.operator) {
-    return {
-      isValid: false,
-      message: `Rule '${params.ruleCode}' must use operator '${spec.operator}'.`,
-    };
-  }
-
-  const raw = params.thresholdValue.trim();
-  if (!raw) {
-    return { isValid: false, message: "Threshold value is required." };
-  }
-
-  switch (params.ruleCode) {
-    case "AGE_RANGE": {
-      const parts = raw.split(",").map((s) => s.trim());
-      if (parts.length !== 2) {
-        return {
-          isValid: false,
-          message: "AGE_RANGE threshold must be two whole numbers separated by a comma (e.g. '21,60').",
-        };
-      }
-      const min = Number(parts[0]);
-      const max = Number(parts[1]);
-      if (!Number.isInteger(min) || !Number.isInteger(max) || min < 18 || max > 100 || min > max) {
-        return {
-          isValid: false,
-          message: "AGE_RANGE threshold must satisfy 18 <= min <= max <= 100.",
-        };
-      }
-      return { isValid: true, category: spec.category };
-    }
-    case "TENURE_RANGE": {
-      const parts = raw.split(",").map((s) => s.trim());
-      if (parts.length !== 2) {
-        return {
-          isValid: false,
-          message: "TENURE_RANGE threshold must be 'minMonths,maxMonths' (e.g. '12,84').",
-        };
-      }
-      const min = Number(parts[0]);
-      const max = Number(parts[1]);
-      if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max > 360 || min > max) {
-        return {
-          isValid: false,
-          message: "TENURE_RANGE threshold must satisfy 1 <= min <= max <= 360 months.",
-        };
-      }
-      return { isValid: true, category: spec.category };
-    }
-    case "MIN_INCOME": {
-      const val = Number(raw);
-      if (!Number.isFinite(val) || val < 0 || val > MAX_ADMIN_MONETARY_AMOUNT) {
-        return {
-          isValid: false,
-          message: "MIN_INCOME threshold must be a finite non-negative amount.",
-        };
-      }
-      return { isValid: true, category: spec.category };
-    }
-    case "MAX_FOIR": {
-      const val = Number(raw);
-      if (!Number.isFinite(val) || val <= 0 || val > 100) {
-        return {
-          isValid: false,
-          message: "MAX_FOIR threshold must be between 0 and 100 percent.",
-        };
-      }
-      return { isValid: true, category: spec.category };
-    }
-    case "MIN_CREDIT_SCORE": {
-      const val = Number(raw);
-      if (!Number.isInteger(val) || val < 300 || val > 900) {
-        return {
-          isValid: false,
-          message: "MIN_CREDIT_SCORE threshold must be an integer between 300 and 900.",
-        };
-      }
-      return { isValid: true, category: spec.category };
-    }
-    case "EMPLOYMENT_TYPE": {
-      const tokens = raw
-        .split(",")
-        .map((t) => t.trim().toUpperCase().replace(/[-\s]+/g, "_"))
-        .filter(Boolean);
-      if (tokens.length === 0) {
-        return {
-          isValid: false,
-          message: "EMPLOYMENT_TYPE threshold must include at least one employment token.",
-        };
-      }
-      const allowedTokens = new Set(["SALARIED", "SELF_EMPLOYED", "BUSINESS", "PROFESSIONAL"]);
-      for (const tok of tokens) {
-        if (!allowedTokens.has(tok)) {
-          return {
-            isValid: false,
-            message: `Unsupported employment token '${tok}'. Use SALARIED or SELF_EMPLOYED.`,
-          };
-        }
-      }
-      return { isValid: true, category: spec.category };
-    }
-  }
+  return { isValid: true, category: result.category };
 }
 
 export const AdminOfficerQuerySchema = z
@@ -366,7 +246,7 @@ export const AdminCreateRuleSchema = z
     description: z.string().trim().min(5).max(500),
     operator: z.enum(SUPPORTED_RULE_OPERATORS),
     thresholdValue: z.string().trim().min(1).max(200),
-    weight: z.number().int().min(1).max(100).default(15),
+    weight: z.number().int().min(0).max(100).default(15),
     isMandatory: z.boolean().default(true),
     errorMessage: z.string().trim().min(5).max(500),
     isActive: z.boolean().default(true),
@@ -395,7 +275,7 @@ export const AdminUpdateRuleSchema = z
     description: z.string().trim().min(5).max(500).optional(),
     operator: z.enum(SUPPORTED_RULE_OPERATORS).optional(),
     thresholdValue: z.string().trim().min(1).max(200).optional(),
-    weight: z.number().int().min(1).max(100).optional(),
+    weight: z.number().int().min(0).max(100).optional(),
     isMandatory: z.boolean().optional(),
     errorMessage: z.string().trim().min(5).max(500).optional(),
     isActive: z.boolean().optional(),

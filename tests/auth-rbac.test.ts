@@ -1,27 +1,11 @@
 import "dotenv/config";
 import assert from "node:assert";
 import { NextRequest } from "next/server";
-import { prisma } from "../src/lib/prisma";
-import { UserRole } from "../src/generated/prisma/enums";
-import {
-  hasPermission,
-  requireAuth,
-  requireRole,
-  requireAnyRole,
-  requireApplicantOwnership,
-  canOfficerAccessApplication,
-  ROLE_PERMISSIONS,
-} from "../src/lib/auth/rbac";
-import {
-  createDatabaseSession,
-  SESSION_COOKIE_NAME,
-  validateDatabaseSession,
-} from "../src/lib/auth/session";
-import { hashPassword } from "../src/lib/auth/password";
-import { runAdminBootstrap } from "../scripts/auth-bootstrap";
-import { POST as officerProvisionHandler } from "../src/app/api/admin/officers/route";
-import { POST as loginHandler } from "../src/app/api/auth/login/route";
-import { proxy, sanitizeReturnUrl } from "../src/proxy";
+
+// Enforce E2E database isolation BEFORE loading Prisma or route handlers
+process.env.IS_E2E = "true";
+
+import type { PrismaClient } from "../src/generated/prisma/client";
 
 const TEST_DOMAIN = "cg-test-domain.org";
 const ADMIN_EMAIL = `test.admin.rbac@${TEST_DOMAIN}`;
@@ -52,8 +36,8 @@ function test(name: string, fn: () => void | Promise<void>) {
   })();
 }
 
-// Cleanup helper to purge only test data
-async function cleanupTestData() {
+// Cleanup helper to purge only test data from crediguide_e2e_db
+async function cleanupTestData(prisma: PrismaClient) {
   const testUsers = await prisma.user.findMany({
     where: {
       OR: [
@@ -107,11 +91,41 @@ async function cleanupTestData() {
 }
 
 async function runRBACTestSuite() {
+  const { prisma } = await import("../src/lib/prisma");
+  const { UserRole } = await import("../src/generated/prisma/enums");
+  const {
+    hasPermission,
+    requireAuth,
+    requireRole,
+    requireAnyRole,
+    requireApplicantOwnership,
+    canOfficerAccessApplication,
+    ROLE_PERMISSIONS,
+  } = await import("../src/lib/auth/rbac");
+  const {
+    createDatabaseSession,
+    SESSION_COOKIE_NAME,
+    validateDatabaseSession,
+  } = await import("../src/lib/auth/session");
+  const { hashPassword } = await import("../src/lib/auth/password");
+  const { runAdminBootstrap } = await import("../scripts/auth-bootstrap");
+  const { POST: officerProvisionHandler } = await import("../src/app/api/admin/officers/route");
+  const { POST: loginHandler } = await import("../src/app/api/auth/login/route");
+  const { proxy, sanitizeReturnUrl } = await import("../src/proxy");
+
+  // Hard guard: verify active DB connection is strictly crediguide_e2e_db
+  const dbRows = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
+  if (dbRows[0]?.db !== "crediguide_e2e_db") {
+    throw new Error(
+      `SAFETY_ABORT: auth-rbac suite must run against 'crediguide_e2e_db', got '${dbRows[0]?.db}'.`
+    );
+  }
+
   console.log("================================================================================");
   console.log("🧪 CrediGuide AI — Phase 4 Sub-Phase D: RBAC, Bootstrap & Proxy Test Suite");
   console.log("================================================================================\n");
 
-  await cleanupTestData();
+  await cleanupTestData(prisma);
 
   try {
     // -------------------------------------------------------------------------
@@ -788,11 +802,11 @@ async function runRBACTestSuite() {
     });
 
     // -------------------------------------------------------------------------
-    // GROUP 8: Database Invariant & Phase 3 Protection
+    // GROUP 8: Isolated E2E Catalogue & Non-Contamination Invariant
     // -------------------------------------------------------------------------
-    console.log("\n▶ GROUP 8: Database Invariant & Phase 3 Protection");
+    console.log("\n▶ GROUP 8: Isolated E2E Catalogue & Non-Contamination Invariant");
 
-    await test("Phase 3 Enterprise seeded records remain 100% untouched", async () => {
+    await test("E2E catalogue stays intact and isolated from dev synthetic applicants", async () => {
       const productCount = await prisma.loanProduct.count();
       const ruleCount = await prisma.eligibilityRule.count();
       const docCount = await prisma.documentRequirement.count();
@@ -803,17 +817,17 @@ async function runRBACTestSuite() {
       assert.strictEqual(productCount, 4, "loan_products must have exactly 4 records");
       assert.strictEqual(ruleCount, 24, "eligibility_rules must have exactly 24 records");
       assert.strictEqual(docCount, 21, "document_requirements must have exactly 21 records");
-      assert.strictEqual(demoApplicants.length, 14, "demo applicants must have exactly 14 records");
-
-      // All 14 demo applicants must still have userId = null
-      for (const demo of demoApplicants) {
-        assert.strictEqual(demo.userId, null, `Demo applicant ${demo.id} userId must remain null`);
-      }
+      // crediguide_e2e_db is intentionally isolated and must never contain crediguide_db's 14 synthetic applicants
+      assert.strictEqual(
+        demoApplicants.length,
+        0,
+        "E2E database must remain isolated without dev synthetic demo-app-* applicants"
+      );
     });
 
   } finally {
     // Clean up all test users and test entities
-    await cleanupTestData();
+    await cleanupTestData(prisma);
     await prisma.$disconnect();
   }
 

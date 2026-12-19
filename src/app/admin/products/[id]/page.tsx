@@ -47,6 +47,14 @@ interface AdminDocRequirement {
   uploadedDocumentCount: number;
 }
 
+interface PolicyHealthSummary {
+  isValid: boolean;
+  errors: string[];
+  duplicateRuleCodes: string[];
+  activeRuleCount: number;
+  totalActiveWeight: number;
+}
+
 interface ProductDetailResponse {
   product: {
     id: string;
@@ -62,6 +70,7 @@ interface ProductDetailResponse {
     processingFeePercentage: number;
     isActive: boolean;
   };
+  policyHealth?: PolicyHealthSummary;
   rules: AdminRule[];
   documentRequirements: AdminDocRequirement[];
 }
@@ -83,6 +92,15 @@ const RULE_CODE_DEFAULT_OPERATORS: Record<string, string> = {
   TENURE_RANGE: "BETWEEN",
   EMPLOYMENT_TYPE: "IN",
   MIN_CREDIT_SCORE: "GTE",
+};
+
+const RULE_CODE_ALLOWED_OPERATORS: Record<string, string[]> = {
+  AGE_RANGE: ["BETWEEN", "GTE", "LTE", "EQ"],
+  MIN_INCOME: ["GTE", "LTE", "EQ", "BETWEEN"],
+  MAX_FOIR: ["LTE", "GTE", "EQ", "BETWEEN"],
+  TENURE_RANGE: ["BETWEEN", "GTE", "LTE", "EQ"],
+  EMPLOYMENT_TYPE: ["IN", "EQ"],
+  MIN_CREDIT_SCORE: ["GTE", "LTE", "EQ", "BETWEEN"],
 };
 
 export default function AdminProductGovernancePage() {
@@ -114,9 +132,20 @@ export default function AdminProductGovernancePage() {
     operator: "GTE",
     thresholdValue: "680",
     weight: "15",
+    isMandatory: true,
     errorMessage: "",
   });
   const [isAddingRule, setIsAddingRule] = useState(false);
+
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleEdit, setRuleEdit] = useState({
+    operator: "GTE",
+    thresholdValue: "",
+    weight: "15",
+    isMandatory: true,
+    errorMessage: "",
+  });
+  const [isSavingRule, setIsSavingRule] = useState(false);
 
   const [newDoc, setNewDoc] = useState({
     documentType: "INCOME_PROOF",
@@ -252,7 +281,7 @@ export default function AdminProductGovernancePage() {
             operator: newRule.operator,
             thresholdValue: newRule.thresholdValue.trim(),
             weight: Number(newRule.weight),
-            isMandatory: true,
+            isMandatory: newRule.isMandatory,
             errorMessage: newRule.errorMessage.trim(),
             isActive: true,
           }),
@@ -271,6 +300,7 @@ export default function AdminProductGovernancePage() {
         operator: "GTE",
         thresholdValue: "680",
         weight: "15",
+        isMandatory: true,
         errorMessage: "",
       });
       reload();
@@ -279,6 +309,54 @@ export default function AdminProductGovernancePage() {
       setActionError("Network error while adding eligibility rule.");
     } finally {
       setIsAddingRule(false);
+    }
+  };
+
+  const handleStartEditRule = (rule: AdminRule) => {
+    setEditingRuleId(rule.id);
+    setRuleEdit({
+      operator: rule.operator,
+      thresholdValue: rule.thresholdValue,
+      weight: String(rule.weight),
+      isMandatory: rule.isMandatory,
+      errorMessage: rule.errorMessage,
+    });
+  };
+
+  const handleSaveRuleEdit = async (rule: AdminRule) => {
+    if (isSavingRule) return;
+    setIsSavingRule(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/admin/rules/${encodeURIComponent(rule.id)}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          operator: ruleEdit.operator,
+          thresholdValue: ruleEdit.thresholdValue.trim(),
+          weight: Number(ruleEdit.weight),
+          isMandatory: ruleEdit.isMandatory,
+          errorMessage: ruleEdit.errorMessage.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setActionError(json?.message || "Failed to update eligibility rule.");
+        return;
+      }
+      setEditingRuleId(null);
+      setActionSuccess(`Rule ${rule.name} updated.`);
+      reload();
+    } catch (err) {
+      console.error("[Admin Rule Edit] Error:", err);
+      setActionError("Network error while saving rule changes.");
+    } finally {
+      setIsSavingRule(false);
     }
   };
 
@@ -556,41 +634,149 @@ export default function AdminProductGovernancePage() {
       {/* Eligibility Rules Governance */}
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Eligibility Rules ({detail.rules.length})</CardTitle>
-          <CardDescription className="text-xs">
-            Engine-validated rules with typed threshold enforcement and full audit diff logging.
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">Eligibility Rules ({detail.rules.length})</CardTitle>
+              <CardDescription className="text-xs">
+                Engine-validated rules controlling live deterministic underwriting and weighted risk scoring.
+              </CardDescription>
+            </div>
+            {detail.policyHealth && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={detail.policyHealth.isValid ? "success" : "destructive"} className="text-[10px]">
+                  {detail.policyHealth.isValid ? "Policy Valid" : "Policy Conflict / Invalid"}
+                </Badge>
+                <Badge variant="outline" className="text-[10px]">
+                  {detail.policyHealth.activeRuleCount} Active • Total Wt: {detail.policyHealth.totalActiveWeight}
+                </Badge>
+              </div>
+            )}
+          </div>
+          {detail.policyHealth && !detail.policyHealth.isValid && (
+            <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+              {detail.policyHealth.errors.join(" ")}
+            </div>
+          )}
         </CardHeader>
         <CardContent className="space-y-4 text-xs">
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {detail.rules.map((r) => (
-              <div key={r.id} className="py-3 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-slate-900 dark:text-white">{r.name}</span>
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {r.ruleCode} ({r.operator} {r.thresholdValue})
-                    </Badge>
-                    <Badge variant={r.isActive ? "success" : "secondary"} className="text-[10px]">
-                      {r.isActive ? "Active" : "Inactive"}
-                    </Badge>
+              <div key={r.id} className="py-3 first:pt-0 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white">{r.name}</span>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {r.ruleCode} ({r.operator} {r.thresholdValue})
+                      </Badge>
+                      <Badge variant={r.isMandatory ? "info" : "secondary"} className="text-[10px]">
+                        {r.isMandatory ? "Mandatory" : "Optional"}
+                      </Badge>
+                      <Badge variant="outline" className="text-[10px]">
+                        Wt {r.weight}
+                      </Badge>
+                      <Badge variant={r.isActive ? "success" : "secondary"} className="text-[10px]">
+                        {r.isActive ? "Active" : "Inactive"}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      {r.description} • Failure msg: &ldquo;{r.errorMessage}&rdquo;
+                    </p>
                   </div>
-                  <p className="text-[11px] text-slate-500">{r.description}</p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-[11px]"
+                      onClick={() =>
+                        editingRuleId === r.id ? setEditingRuleId(null) : handleStartEditRule(r)
+                      }
+                    >
+                      {editingRuleId === r.id ? "Cancel" : "Edit"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => void handleToggleRule(r)}
+                    >
+                      {r.isActive ? "Deactivate" : "Activate"}
+                    </Button>
+                  </div>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-[11px] shrink-0"
-                  onClick={() => void handleToggleRule(r)}
-                >
-                  {r.isActive ? "Deactivate" : "Activate"}
-                </Button>
+
+                {editingRuleId === r.id && (
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Operator</Label>
+                      <select
+                        value={ruleEdit.operator}
+                        onChange={(e) => setRuleEdit((p) => ({ ...p, operator: e.target.value }))}
+                        className="flex h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {(RULE_CODE_ALLOWED_OPERATORS[r.ruleCode] ?? ["GTE"]).map((op) => (
+                          <option key={op} value={op}>{op}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Threshold</Label>
+                      <input
+                        value={ruleEdit.thresholdValue}
+                        onChange={(e) => setRuleEdit((p) => ({ ...p, thresholdValue: e.target.value }))}
+                        className="flex h-8 w-full rounded-md border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Risk Weight (0–100)</Label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={ruleEdit.weight}
+                        onChange={(e) => setRuleEdit((p) => ({ ...p, weight: e.target.value }))}
+                        className="flex h-8 w-full rounded-md border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="space-y-1 flex flex-col justify-end">
+                      <label className="flex items-center gap-2 text-[11px] h-8 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={ruleEdit.isMandatory}
+                          onChange={(e) => setRuleEdit((p) => ({ ...p, isMandatory: e.target.checked }))}
+                          className="h-3.5 w-3.5 accent-blue-600"
+                        />
+                        Mandatory Rule
+                      </label>
+                    </div>
+                    <div className="sm:col-span-3 space-y-1">
+                      <Label className="text-[11px]">Failure Error Message</Label>
+                      <input
+                        value={ruleEdit.errorMessage}
+                        onChange={(e) => setRuleEdit((p) => ({ ...p, errorMessage: e.target.value }))}
+                        className="flex h-8 w-full rounded-md border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="flex items-end justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isSavingRule}
+                        onClick={() => void handleSaveRuleEdit(r)}
+                      >
+                        {isSavingRule && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+                        Save Rule
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
 
-          <form onSubmit={handleAddRule} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <form onSubmit={handleAddRule} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div className="space-y-1">
               <Label htmlFor="rule-code" className="text-xs">Rule Code</Label>
               <select
@@ -608,6 +794,19 @@ export default function AdminProductGovernancePage() {
               >
                 {Object.keys(RULE_CODE_DEFAULT_OPERATORS).map((c) => (
                   <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="rule-operator" className="text-xs">Operator</Label>
+              <select
+                id="rule-operator"
+                value={newRule.operator}
+                onChange={(e) => setNewRule((p) => ({ ...p, operator: e.target.value }))}
+                className="flex h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
+                {(RULE_CODE_ALLOWED_OPERATORS[newRule.ruleCode] ?? ["GTE"]).map((op) => (
+                  <option key={op} value={op}>{op}</option>
                 ))}
               </select>
             </div>
@@ -632,6 +831,31 @@ export default function AdminProductGovernancePage() {
                 className="flex h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="rule-weight" className="text-xs">Risk Weight (0–100)</Label>
+              <input
+                id="rule-weight"
+                type="number"
+                min={0}
+                max={100}
+                required
+                value={newRule.weight}
+                onChange={(e) => setNewRule((p) => ({ ...p, weight: e.target.value }))}
+                className="flex h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <input
+                  id="rule-mandatory"
+                  type="checkbox"
+                  checked={newRule.isMandatory}
+                  onChange={(e) => setNewRule((p) => ({ ...p, isMandatory: e.target.checked }))}
+                  className="h-4 w-4 accent-blue-600"
+                />
+                Mandatory Rule
+              </label>
+            </div>
             <div className="sm:col-span-2 space-y-1">
               <Label htmlFor="rule-desc" className="text-xs">Description *</Label>
               <input
@@ -643,7 +867,7 @@ export default function AdminProductGovernancePage() {
                 className="flex h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
-            <div className="space-y-1">
+            <div className="sm:col-span-3 space-y-1">
               <Label htmlFor="rule-err" className="text-xs">Failure Message *</Label>
               <input
                 id="rule-err"
@@ -654,7 +878,7 @@ export default function AdminProductGovernancePage() {
                 className="flex h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
-            <div className="sm:col-span-3 flex justify-end">
+            <div className="flex items-end justify-end">
               <Button type="submit" size="sm" disabled={isAddingRule}>
                 <Plus className="h-3.5 w-3.5 mr-1" /> Add Eligibility Rule
               </Button>

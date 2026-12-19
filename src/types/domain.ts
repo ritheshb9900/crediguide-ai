@@ -121,6 +121,41 @@ export interface ExplainedCriterion {
   status: "PASS" | "FAIL";
   explanation: string;
   isMandatory?: boolean;
+  ruleId?: string;
+  ruleCode?: string;
+  category?: string;
+  operator?: string;
+  thresholdValue?: string;
+  weight?: number;
+}
+
+/**
+ * Deterministic risk factor breakdown item for underwriting explainability
+ */
+export interface RiskFactorBreakdown {
+  factor: string;
+  category: string;
+  weight: number;
+  maxPoints: number;
+  earnedPoints: number;
+  rationale: string;
+}
+
+/**
+ * Deterministic composite risk assessment (decision-support only, never approves/rejects)
+ */
+export interface DeterministicRiskAssessment {
+  score: number;
+  tier: RiskTier;
+  confidenceScore: number;
+  methodologyVersion: string;
+  disclaimer: string;
+  factors: RiskFactorBreakdown[];
+}
+
+export interface PolicyConfigurationStatus {
+  isValid: boolean;
+  errors: string[];
 }
 
 /**
@@ -197,6 +232,9 @@ export interface DeterministicAssessmentResponse {
   evaluatedAt: string;
   requiresMoreInformation?: boolean;
   missingInformation?: string[];
+  optionalRuleFailures?: string[];
+  riskAssessment?: DeterministicRiskAssessment;
+  policyConfigurationStatus?: PolicyConfigurationStatus;
 }
 
 /**

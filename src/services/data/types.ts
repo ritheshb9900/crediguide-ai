@@ -74,6 +74,7 @@ export interface AssessmentRecordData {
   disclaimer: string;
   source: string;
   criteria?: {
+    ruleId?: string | null;
     criterionName: string;
     criterionCategory: string;
     passed: boolean;

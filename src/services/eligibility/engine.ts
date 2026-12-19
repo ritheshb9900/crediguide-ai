@@ -15,6 +15,14 @@ import {
   calculateMaxEligibleLoanAmount,
   calculateEmiBurdenRatio,
 } from "./financial-math";
+import {
+  detectPolicyRuleConflicts,
+  evaluateEmploymentOperator,
+  evaluateNumericOperator,
+  formatRuleThresholdSummary,
+  type ActiveValidatedRuleEntry,
+} from "./policy-rules";
+import { computeDeterministicRiskAssessment } from "./risk-scoring";
 import { formatCurrencyINR } from "@/lib/utils";
 
 export interface DeterministicEvaluationInput {
@@ -34,7 +42,12 @@ export function normalizeEmploymentType(raw: string): "Salaried" | "Self-employe
   if (cleaned.includes("SALARIED")) {
     return "Salaried";
   }
-  if (cleaned.includes("SELF") || cleaned.includes("EMPLOYED") || cleaned.includes("BUSINESS") || cleaned.includes("PROFESSIONAL")) {
+  if (
+    cleaned.includes("SELF") ||
+    cleaned.includes("EMPLOYED") ||
+    cleaned.includes("BUSINESS") ||
+    cleaned.includes("PROFESSIONAL")
+  ) {
     return "Self-employed";
   }
   return "Unsupported";
@@ -60,106 +73,145 @@ function formatTenureYearsLabel(minMonths: number, maxMonths: number): string {
   return `${formatYears(minMonths)} to ${formatYears(maxMonths)} years`;
 }
 
+function formatNumericRuleRequirement(
+  entry: ActiveValidatedRuleEntry,
+  unitSuffix: string,
+  currencyFormat = false
+): string {
+  const { validation, rule } = entry;
+  const fmt = (val: number) =>
+    currencyFormat ? formatCurrencyINR(val) : `${val}${unitSuffix}`;
+
+  let humanText = "";
+  if (validation.parsed.kind === "range") {
+    humanText = `${fmt(validation.parsed.min)} to ${fmt(validation.parsed.max)}`;
+  } else if (validation.parsed.kind === "scalar") {
+    switch (validation.operator) {
+      case "GTE":
+        humanText = `${fmt(validation.parsed.value)} or higher`;
+        break;
+      case "LTE":
+        humanText = `${fmt(validation.parsed.value)} or lower`;
+        break;
+      case "EQ":
+        humanText = `Exactly ${fmt(validation.parsed.value)}`;
+        break;
+      default:
+        humanText = fmt(validation.parsed.value);
+    }
+  }
+  return `${humanText} [${formatRuleThresholdSummary(validation, rule.weight, rule.isMandatory)}]`;
+}
+
+function formatEmploymentTokensLabel(tokens: string[]): string {
+  return tokens
+    .map((t) => {
+      switch (t) {
+        case "SALARIED":
+          return "Salaried";
+        case "SELF_EMPLOYED":
+          return "Self-employed";
+        case "BUSINESS":
+          return "Business";
+        case "PROFESSIONAL":
+          return "Professional";
+        default:
+          return t;
+      }
+    })
+    .join(", ");
+}
+
+function resolveFoirCeilingForCapacity(
+  foirEntry: ActiveValidatedRuleEntry | undefined
+): number | null {
+  if (!foirEntry) return null;
+  const { parsed, operator } = foirEntry.validation;
+  if (parsed.kind === "range") return parsed.max;
+  if (parsed.kind === "scalar") {
+    if (operator === "LTE" || operator === "EQ") {
+      return parsed.value;
+    }
+    return 100;
+  }
+  return null;
+}
+
+function filterApplicableDocuments(
+  documents: DocumentRequirementData[],
+  normalizedEmp: "Salaried" | "Self-employed" | "Unsupported"
+): DocumentItem[] {
+  return documents
+    .filter((doc) => {
+      if (!doc.employmentType || doc.employmentType === "ALL") return true;
+      if (normalizedEmp === "Salaried" && doc.employmentType === "SALARIED") return true;
+      if (
+        normalizedEmp === "Self-employed" &&
+        (doc.employmentType === "SELF_EMPLOYED" || doc.employmentType.includes("SELF"))
+      ) {
+        return true;
+      }
+      return false;
+    })
+    .map((doc) => ({
+      documentType: doc.documentType,
+      name: doc.name,
+      description: doc.description,
+      isMandatory: doc.isMandatory,
+    }));
+}
+
 /**
- * Evaluates personal loan eligibility deterministically based on product rules and mathematical formulas.
- * Separates Age, Income, Existing FOIR, Total Proposed FOIR, Tenure, Employment,
- * Credit Score (when configured), Requested Loan Amount limits, and Borrowing Capacity.
+ * Evaluates loan eligibility deterministically using active administrator-configured
+ * product rules and computes an explainable composite risk assessment.
+ * Fails closed on empty, conflicting, or invalid policy configurations.
  */
 export function evaluateLoanEligibility(
   input: DeterministicEvaluationInput
 ): DeterministicAssessmentResponse {
   const { applicant, requestedAmount, requestedTenureMonths, product, rules, documents } = input;
-
-  // 1. Establish Thresholds dynamically from product-specific rules
-  // Rule 1: AGE_RANGE
-  const ageRule = rules?.find((r) => r.ruleCode === "AGE_RANGE" && r.isActive);
-  let minAge = 21;
-  let maxAge = 60;
-  if (ageRule?.thresholdValue) {
-    const parts = ageRule.thresholdValue.split(",").map((s) => parseInt(s.trim(), 10));
-    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-      minAge = parts[0];
-      maxAge = parts[1];
-    }
-  }
-
-  // Rule 2: MIN_INCOME
-  const incomeRule = rules?.find((r) => r.ruleCode === "MIN_INCOME" && r.isActive);
-  let minIncome = 30000;
-  if (incomeRule?.thresholdValue) {
-    const val = parseFloat(incomeRule.thresholdValue);
-    if (!isNaN(val)) minIncome = val;
-  }
-
-  // Rule 3: MAX_FOIR
-  const foirRule = rules?.find((r) => r.ruleCode === "MAX_FOIR" && r.isActive);
-  let maxFoirThreshold = 50.0;
-  if (foirRule?.thresholdValue) {
-    const val = parseFloat(foirRule.thresholdValue);
-    if (!isNaN(val)) maxFoirThreshold = val;
-  }
-
-  // Rule 4: TENURE_RANGE
-  const tenureRule = rules?.find((r) => r.ruleCode === "TENURE_RANGE" && r.isActive);
-  let minTenureMonths = product.minTenureMonths ?? 12;
-  let maxTenureMonths = product.maxTenureMonths ?? 84;
-  if (tenureRule?.thresholdValue) {
-    const parts = tenureRule.thresholdValue.split(",").map((s) => parseInt(s.trim(), 10));
-    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-      minTenureMonths = parts[0];
-      maxTenureMonths = parts[1];
-    }
-  }
-
-  // Rule 5: EMPLOYMENT_TYPE
-  const empRule = rules?.find((r) => r.ruleCode === "EMPLOYMENT_TYPE" && r.isActive);
-  const allowedEmpTypes = empRule?.thresholdValue
-    ? empRule.thresholdValue.split(",").map((s) => s.trim().toUpperCase().replace(/[-_\s]+/g, ""))
-    : ["SALARIED", "SELFEMPLOYED"];
-
-  // Rule 6: MIN_CREDIT_SCORE (evaluated strictly if configured on the product)
-  const creditScoreRule = rules?.find((r) => r.ruleCode === "MIN_CREDIT_SCORE" && r.isActive);
-  let minCreditScore: number | null = null;
-  if (creditScoreRule?.thresholdValue) {
-    const val = parseInt(creditScoreRule.thresholdValue, 10);
-    if (!isNaN(val)) minCreditScore = val;
-  }
-
+  const normalizedEmp = normalizeEmploymentType(applicant.employmentType);
   const indicativeRate = resolveIndicativeInterestRate(product.minInterestRate);
 
-  // 2. Perform Financial Calculations
+  const policyAnalysis = detectPolicyRuleConflicts(rules ?? []);
+  const ageEntry = policyAnalysis.ruleMap.get("AGE_RANGE");
+  const incomeEntry = policyAnalysis.ruleMap.get("MIN_INCOME");
+  const foirEntry = policyAnalysis.ruleMap.get("MAX_FOIR");
+  const tenureEntry = policyAnalysis.ruleMap.get("TENURE_RANGE");
+  const empEntry = policyAnalysis.ruleMap.get("EMPLOYMENT_TYPE");
+  const creditEntry = policyAnalysis.ruleMap.get("MIN_CREDIT_SCORE");
+
+  const effectiveFoirCeiling = resolveFoirCeilingForCapacity(foirEntry);
+  const capacityFoirLimit = effectiveFoirCeiling ?? 100;
+
+  // Baseline financial metrics (pure deterministic math)
   const existingFoir = calculateExistingFoir(
     applicant.existingMonthlyEmi,
     applicant.monthlyNetIncome
   );
-
   const proposedEmi = calculateReducingBalanceEmi(
     requestedAmount,
     indicativeRate,
     requestedTenureMonths
   );
-
   const totalFoir = calculateTotalFoir(
     applicant.existingMonthlyEmi,
     proposedEmi,
     applicant.monthlyNetIncome
   );
-
   const availableMonthlyCapacity = calculateAvailableMonthlyHeadroom(
     applicant.monthlyNetIncome,
     applicant.existingMonthlyEmi,
-    maxFoirThreshold
+    capacityFoirLimit
   );
-
   const maxEligibleAmount = calculateMaxEligibleLoanAmount(
     applicant.monthlyNetIncome,
     applicant.existingMonthlyEmi,
-    maxFoirThreshold,
+    capacityFoirLimit,
     indicativeRate,
     requestedTenureMonths,
     product.maxAmount
   );
-
   const emiBurdenRatio = calculateEmiBurdenRatio(
     applicant.existingMonthlyEmi,
     applicant.monthlyNetIncome
@@ -179,172 +231,364 @@ export function evaluateLoanEligibility(
     availableMonthlyCapacity,
   };
 
-  // 3. Evaluate Criteria One by One (Separated & Unambiguous)
+  let resolvedMinTenure = product.minTenureMonths;
+  let resolvedMaxTenure = product.maxTenureMonths;
+  if (tenureEntry?.validation.parsed.kind === "range") {
+    resolvedMinTenure = tenureEntry.validation.parsed.min;
+    resolvedMaxTenure = tenureEntry.validation.parsed.max;
+  }
+
+  const applicableDocuments = filterApplicableDocuments(documents ?? [], normalizedEmp);
+
+  // FAIL-CLOSED GUARDRAIL: Empty, conflicting/duplicate, or invalid policy rules
+  if (!policyAnalysis.isValid) {
+    const policyFailCriterion: ExplainedCriterion = {
+      criterion: "Policy Configuration Integrity",
+      applicantValue: `${policyAnalysis.activeRules.length} active rule(s)`,
+      requiredValue: "Unique valid active rule definitions",
+      status: "FAIL",
+      explanation: `Policy configuration failed validation: ${policyAnalysis.errors.join(" ")}`,
+      isMandatory: true,
+      category: "POLICY_GOVERNANCE",
+    };
+
+    const failRisk = computeDeterministicRiskAssessment({
+      policyValid: false,
+      policyErrors: policyAnalysis.errors,
+      activeRuleCriteria: [],
+      totalFoirPercentage: totalFoir,
+      maxFoirLimit: effectiveFoirCeiling,
+      creditScore: applicant.creditScore,
+      minCreditScoreConfigured: false,
+      workExperienceYears: applicant.workExperienceYears,
+      employmentType: applicant.employmentType,
+      employerName: applicant.employerName,
+      mandatoryPolicyFailuresCount: 1,
+      requiresMoreInformation: false,
+    });
+
+    return {
+      status: "NOT_ELIGIBLE",
+      applicant: {
+        firstName: applicant.firstName,
+        lastName: applicant.lastName,
+        email: applicant.email,
+        age: applicant.age,
+        employmentType: applicant.employmentType,
+        monthlyNetIncome: applicant.monthlyNetIncome,
+        existingMonthlyEmi: applicant.existingMonthlyEmi,
+        creditScore: applicant.creditScore,
+      },
+      loanProduct: {
+        id: product.id,
+        productCode: product.productCode,
+        name: product.name,
+        minAmount: product.minAmount,
+        maxAmount: product.maxAmount,
+        minTenureMonths: resolvedMinTenure,
+        maxTenureMonths: resolvedMaxTenure,
+        indicativeInterestRate: indicativeRate,
+        processingFeePercentage: product.processingFeePercentage,
+      },
+      financialMetrics,
+      criteria: [policyFailCriterion],
+      reasons: policyAnalysis.errors,
+      nextSteps: [
+        "Product eligibility rules contain missing, duplicate, or invalid policy configurations.",
+        "Contact a Bank Administrator to resolve product eligibility rules before assessment.",
+      ],
+      documents: applicableDocuments,
+      disclaimer:
+        "This is a PRELIMINARY, INDICATIVE eligibility assessment based on demonstration policy rules and self-declared applicant information. It does NOT constitute a final loan sanction, approval, or binding credit commitment. Real disbursement requires physical KYC, underwriting review, and formal sanction letter issuance.",
+      evaluatedAt: new Date().toISOString(),
+      policyConfigurationStatus: {
+        isValid: false,
+        errors: policyAnalysis.errors,
+      },
+      riskAssessment: failRisk,
+    };
+  }
+
+  // Dynamic Evaluation of Active Admin-Configured Rules ONLY (no silent defaults for disabled rules)
   const criteria: ExplainedCriterion[] = [];
+  const activeRuleCriteria: ExplainedCriterion[] = [];
   const reasons: string[] = [];
+  const optionalRuleFailures: string[] = [];
+  let mandatoryFailuresCount = 0;
 
-  // CRITERION 1: Age Rule
-  const agePassed = applicant.age >= minAge && applicant.age <= maxAge;
-  criteria.push({
-    criterion: "Applicant Age Range",
-    applicantValue: `${applicant.age} years`,
-    requiredValue: `${minAge} to ${maxAge} years`,
-    status: agePassed ? "PASS" : "FAIL",
-    explanation: agePassed
-      ? `Applicant's age of ${applicant.age} is within the required range of ${minAge} to ${maxAge} years.`
-      : `Applicant's age of ${applicant.age} fails the age criteria. Minimum age is ${minAge} and maximum age is ${maxAge} years.`,
-    isMandatory: true,
-  });
-  if (!agePassed) {
-    reasons.push(
-      applicant.age < minAge
-        ? `Applicant is ${applicant.age} years old, which is below the minimum age of ${minAge}.`
-        : `Applicant is ${applicant.age} years old, which exceeds the maximum maturity age of ${maxAge}.`
-    );
+  const recordRuleOutcome = (
+    entry: ActiveValidatedRuleEntry,
+    criterionObj: ExplainedCriterion,
+    fallbackFailureReason: string
+  ) => {
+    criteria.push(criterionObj);
+    activeRuleCriteria.push(criterionObj);
+
+    if (criterionObj.status === "FAIL") {
+      const ruleMsg = entry.rule.errorMessage?.trim() || fallbackFailureReason;
+      if (entry.rule.isMandatory) {
+        mandatoryFailuresCount += 1;
+        reasons.push(ruleMsg);
+      } else {
+        optionalRuleFailures.push(ruleMsg);
+        reasons.push(`Optional policy notice (${entry.rule.name}): ${ruleMsg}`);
+      }
+    }
+  };
+
+  // CRITERION 1: AGE_RANGE (if active)
+  if (ageEntry) {
+    const { rule, validation } = ageEntry;
+    const passed = evaluateNumericOperator(applicant.age, validation.operator, validation.parsed);
+    const reqLabel = formatNumericRuleRequirement(ageEntry, " years");
+    const defaultFail = `Applicant age of ${applicant.age} years does not satisfy ${rule.operator} ${validation.normalizedThreshold}.`;
+    const criterionObj: ExplainedCriterion = {
+      criterion: "Applicant Age Range",
+      applicantValue: `${applicant.age} years`,
+      requiredValue: reqLabel,
+      status: passed ? "PASS" : "FAIL",
+      explanation: passed
+        ? `Applicant's age of ${applicant.age} years satisfies ${rule.name} (${rule.operator} ${validation.normalizedThreshold}).`
+        : rule.errorMessage?.trim() || defaultFail,
+      isMandatory: rule.isMandatory,
+      ruleId: rule.id,
+      ruleCode: rule.ruleCode,
+      category: validation.category,
+      operator: rule.operator,
+      thresholdValue: validation.normalizedThreshold,
+      weight: rule.weight,
+    };
+    recordRuleOutcome(ageEntry, criterionObj, defaultFail);
   }
 
-  // CRITERION 2: Minimum Income Rule
-  const incomePassed = applicant.monthlyNetIncome >= minIncome;
-  criteria.push({
-    criterion: "Minimum Monthly Income",
-    applicantValue: formatCurrencyINR(applicant.monthlyNetIncome),
-    requiredValue: `${formatCurrencyINR(minIncome)} or more`,
-    status: incomePassed ? "PASS" : "FAIL",
-    explanation: incomePassed
-      ? `The applicant's monthly income (${formatCurrencyINR(applicant.monthlyNetIncome)}) meets or exceeds the configured minimum threshold of ${formatCurrencyINR(minIncome)}.`
-      : `The applicant's monthly income (${formatCurrencyINR(applicant.monthlyNetIncome)}) is below the required threshold of ${formatCurrencyINR(minIncome)}.`,
-    isMandatory: true,
-  });
-  if (!incomePassed) {
-    reasons.push(
-      `Monthly income of ${formatCurrencyINR(applicant.monthlyNetIncome)} is lower than the mandatory minimum of ${formatCurrencyINR(minIncome)}.`
+  // CRITERION 2: MIN_INCOME (if active)
+  if (incomeEntry) {
+    const { rule, validation } = incomeEntry;
+    const passed = evaluateNumericOperator(
+      applicant.monthlyNetIncome,
+      validation.operator,
+      validation.parsed
     );
+    const reqLabel = formatNumericRuleRequirement(incomeEntry, "", true);
+    const defaultFail = `Monthly net income of ${formatCurrencyINR(applicant.monthlyNetIncome)} does not satisfy ${rule.operator} ${validation.normalizedThreshold}.`;
+    const criterionObj: ExplainedCriterion = {
+      criterion: "Minimum Monthly Income",
+      applicantValue: formatCurrencyINR(applicant.monthlyNetIncome),
+      requiredValue: reqLabel,
+      status: passed ? "PASS" : "FAIL",
+      explanation: passed
+        ? `Monthly net income (${formatCurrencyINR(applicant.monthlyNetIncome)}) satisfies ${rule.name}.`
+        : rule.errorMessage?.trim() || defaultFail,
+      isMandatory: rule.isMandatory,
+      ruleId: rule.id,
+      ruleCode: rule.ruleCode,
+      category: validation.category,
+      operator: rule.operator,
+      thresholdValue: validation.normalizedThreshold,
+      weight: rule.weight,
+    };
+    recordRuleOutcome(incomeEntry, criterionObj, defaultFail);
   }
 
-  // CRITERION 3: Existing FOIR Rule
-  const existingFoirPassed = existingFoir <= maxFoirThreshold;
-  criteria.push({
-    criterion: "Existing Debt Burden (Existing FOIR)",
-    applicantValue: `${existingFoir.toFixed(2)}% (${formatCurrencyINR(applicant.existingMonthlyEmi)} / month)`,
-    requiredValue: `${maxFoirThreshold.toFixed(2)}% or lower`,
-    status: existingFoirPassed ? "PASS" : "FAIL",
-    explanation: existingFoirPassed
-      ? `Existing monthly debt burden (FOIR) of ${existingFoir.toFixed(2)}% is within the allowable threshold of ${maxFoirThreshold.toFixed(2)}%.`
-      : `Existing monthly debt burden (FOIR) of ${existingFoir.toFixed(2)}% exceeds the allowable threshold of ${maxFoirThreshold.toFixed(2)}%. Existing obligations consume too high a portion of monthly income.`,
-    isMandatory: true,
-  });
-  if (!existingFoirPassed) {
-    reasons.push(
-      `Existing debt-to-income ratio (FOIR) of ${existingFoir.toFixed(2)}% exceeds the allowable threshold of ${maxFoirThreshold.toFixed(2)}%.`
+  // CRITERION 3 & 4: MAX_FOIR (if active)
+  let totalFoirPassed = true;
+  if (foirEntry) {
+    const { rule, validation } = foirEntry;
+    const existingPassed = evaluateNumericOperator(
+      existingFoir,
+      validation.operator,
+      validation.parsed
     );
+    totalFoirPassed = evaluateNumericOperator(
+      totalFoir,
+      validation.operator,
+      validation.parsed
+    );
+
+    const reqLabel = formatNumericRuleRequirement(foirEntry, "%");
+    const defaultExistingFail = `Existing debt-to-income ratio (FOIR) of ${existingFoir.toFixed(2)}% fails ${rule.operator} ${validation.normalizedThreshold}%.`;
+
+    const existingCriterion: ExplainedCriterion = {
+      criterion: "Existing Debt Burden (Existing FOIR)",
+      applicantValue: `${existingFoir.toFixed(2)}% (${formatCurrencyINR(applicant.existingMonthlyEmi)} / month)`,
+      requiredValue: reqLabel,
+      status: existingPassed ? "PASS" : "FAIL",
+      explanation: existingPassed
+        ? `Existing monthly debt burden (FOIR) of ${existingFoir.toFixed(2)}% satisfies ${rule.name} (${rule.operator} ${validation.normalizedThreshold}%).`
+        : rule.errorMessage?.trim() || defaultExistingFail,
+      isMandatory: rule.isMandatory,
+      ruleId: rule.id,
+      ruleCode: rule.ruleCode,
+      category: validation.category,
+      operator: rule.operator,
+      thresholdValue: validation.normalizedThreshold,
+      weight: rule.weight,
+    };
+    recordRuleOutcome(foirEntry, existingCriterion, defaultExistingFail);
+
+    // Total Proposed FOIR (advisory capacity check; not double-counted in rule weight)
+    criteria.push({
+      criterion: "Total Proposed Debt Burden (Total FOIR)",
+      applicantValue: `${totalFoir.toFixed(2)}% (${formatCurrencyINR(applicant.existingMonthlyEmi + proposedEmi)} / month)`,
+      requiredValue: `${validation.operator} ${validation.normalizedThreshold}% (after proposed EMI)`,
+      status: totalFoirPassed ? "PASS" : "FAIL",
+      explanation: totalFoirPassed
+        ? `Combined existing and proposed monthly obligations result in a total FOIR of ${totalFoir.toFixed(2)}%, within policy (${validation.operator} ${validation.normalizedThreshold}%).`
+        : `Including the proposed monthly EMI of ${formatCurrencyINR(proposedEmi)} brings total FOIR to ${totalFoir.toFixed(2)}%, failing the ${validation.operator} ${validation.normalizedThreshold}% limit.`,
+      isMandatory: false,
+      ruleId: rule.id,
+      ruleCode: rule.ruleCode,
+      category: "FOIR_TOTAL",
+      operator: rule.operator,
+      thresholdValue: validation.normalizedThreshold,
+      weight: 0,
+    });
   }
 
-  // CRITERION 4: Total Proposed FOIR (Existing + Proposed EMI)
-  const totalFoirPassed = totalFoir <= maxFoirThreshold;
-  criteria.push({
-    criterion: "Total Proposed Debt Burden (Total FOIR)",
-    applicantValue: `${totalFoir.toFixed(2)}% (${formatCurrencyINR(applicant.existingMonthlyEmi + proposedEmi)} / month)`,
-    requiredValue: `${maxFoirThreshold.toFixed(2)}% or lower (after proposed EMI)`,
-    status: totalFoirPassed ? "PASS" : "FAIL",
-    explanation: totalFoirPassed
-      ? `Combined existing and proposed monthly obligations result in a total FOIR of ${totalFoir.toFixed(2)}%, within the ${maxFoirThreshold.toFixed(2)}% threshold.`
-      : existingFoirPassed
-      ? `Including the proposed monthly EMI of ${formatCurrencyINR(proposedEmi)} raises total FOIR to ${totalFoir.toFixed(2)}%, exceeding the ${maxFoirThreshold.toFixed(2)}% limit.`
-      : `Combined monthly obligations push total FOIR to ${totalFoir.toFixed(2)}%, exceeding the ${maxFoirThreshold.toFixed(2)}% threshold.`,
-    isMandatory: false,
-  });
-
-  // CRITERION 5: Loan Tenure Range (dynamic product/rule tenure text)
-  const tenurePassed =
-    requestedTenureMonths >= minTenureMonths && requestedTenureMonths <= maxTenureMonths;
-  const tenureYearsText = formatTenureYearsLabel(minTenureMonths, maxTenureMonths);
-  criteria.push({
-    criterion: "Loan Tenure Range",
-    applicantValue: `${requestedTenureMonths} months (${(requestedTenureMonths / 12).toFixed(1)} years)`,
-    requiredValue: `${minTenureMonths} to ${maxTenureMonths} months (${tenureYearsText})`,
-    status: tenurePassed ? "PASS" : "FAIL",
-    explanation: tenurePassed
-      ? `Requested tenure of ${requestedTenureMonths} months is within the allowed range of ${tenureYearsText} (${minTenureMonths}–${maxTenureMonths} months).`
-      : `Requested tenure of ${requestedTenureMonths} months is outside the allowed range of ${tenureYearsText} (${minTenureMonths}–${maxTenureMonths} months).`,
-    isMandatory: true,
-  });
-  if (!tenurePassed) {
-    reasons.push(
-      `Requested tenure of ${requestedTenureMonths} months is outside the product limits (${minTenureMonths} to ${maxTenureMonths} months).`
+  // CRITERION 5: TENURE_RANGE (if active)
+  if (tenureEntry) {
+    const { rule, validation } = tenureEntry;
+    const passed = evaluateNumericOperator(
+      requestedTenureMonths,
+      validation.operator,
+      validation.parsed
     );
+    const rangeText =
+      validation.parsed.kind === "range"
+        ? `${formatTenureYearsLabel(validation.parsed.min, validation.parsed.max)} (${validation.parsed.min}–${validation.parsed.max} months)`
+        : `${rule.operator} ${validation.normalizedThreshold} months`;
+    const reqLabel = `${rangeText} [${formatRuleThresholdSummary(validation, rule.weight, rule.isMandatory)}]`;
+    const defaultFail = `Requested tenure of ${requestedTenureMonths} months does not satisfy ${rule.operator} ${validation.normalizedThreshold} months.`;
+
+    const tenureCriterion: ExplainedCriterion = {
+      criterion: "Loan Tenure Range",
+      applicantValue: `${requestedTenureMonths} months (${(requestedTenureMonths / 12).toFixed(1)} years)`,
+      requiredValue: reqLabel,
+      status: passed ? "PASS" : "FAIL",
+      explanation: passed
+        ? `Requested tenure of ${requestedTenureMonths} months satisfies ${rule.name} (${rangeText}).`
+        : rule.errorMessage?.trim() || defaultFail,
+      isMandatory: rule.isMandatory,
+      ruleId: rule.id,
+      ruleCode: rule.ruleCode,
+      category: validation.category,
+      operator: rule.operator,
+      thresholdValue: validation.normalizedThreshold,
+      weight: rule.weight,
+    };
+    recordRuleOutcome(tenureEntry, tenureCriterion, defaultFail);
   }
 
-  // CRITERION 6: Employment Type
-  const normalizedEmp = normalizeEmploymentType(applicant.employmentType);
-  const normalizedCheckKey =
-    normalizedEmp === "Salaried"
-      ? "SALARIED"
-      : normalizedEmp === "Self-employed"
-      ? "SELFEMPLOYED"
-      : "UNSUPPORTED";
-  const isTypeAllowed = allowedEmpTypes.some(
-    (t) => t.includes(normalizedCheckKey) || normalizedCheckKey.includes(t)
-  );
-  const employmentPassed = normalizedEmp !== "Unsupported" && isTypeAllowed;
-
-  const requiresSalariedOnly = allowedEmpTypes.every((t) => !t.includes("SELF"));
-  const expectedEmpDescription = requiresSalariedOnly
-    ? "Salaried only"
-    : "Salaried or Self-employed";
-
-  criteria.push({
-    criterion: "Eligible Employment Type",
-    applicantValue: applicant.employmentType,
-    requiredValue: expectedEmpDescription,
-    status: employmentPassed ? "PASS" : "FAIL",
-    explanation: employmentPassed
-      ? `Applicant employment type '${applicant.employmentType}' (normalized: ${normalizedEmp}) is supported by this loan product.`
-      : `Applicant employment type '${applicant.employmentType}' is not supported. ${product.name} requires ${expectedEmpDescription} applicants.`,
-    isMandatory: true,
-  });
-  if (!employmentPassed) {
-    reasons.push(
-      `Employment type '${applicant.employmentType}' is not supported. Must be ${expectedEmpDescription}.`
+  // CRITERION 6: EMPLOYMENT_TYPE (if active)
+  if (empEntry) {
+    const { rule, validation } = empEntry;
+    const allowedTokens =
+      validation.parsed.kind === "list" ? validation.parsed.tokens : [];
+    const passed = evaluateEmploymentOperator(
+      applicant.employmentType,
+      validation.operator,
+      allowedTokens
     );
+    const readableAllowed = formatEmploymentTokensLabel(allowedTokens);
+    const reqLabel = `${readableAllowed} [${formatRuleThresholdSummary(validation, rule.weight, rule.isMandatory)}]`;
+    const defaultFail = `Employment type '${applicant.employmentType}' is not permitted (${rule.operator} ${readableAllowed}).`;
+
+    const empCriterion: ExplainedCriterion = {
+      criterion: "Eligible Employment Type",
+      applicantValue: applicant.employmentType,
+      requiredValue: reqLabel,
+      status: passed ? "PASS" : "FAIL",
+      explanation: passed
+        ? `Applicant employment type '${applicant.employmentType}' satisfies ${rule.name} (${readableAllowed}).`
+        : rule.errorMessage?.trim() || defaultFail,
+      isMandatory: rule.isMandatory,
+      ruleId: rule.id,
+      ruleCode: rule.ruleCode,
+      category: validation.category,
+      operator: rule.operator,
+      thresholdValue: validation.normalizedThreshold,
+      weight: rule.weight,
+    };
+    recordRuleOutcome(empEntry, empCriterion, defaultFail);
   }
 
-  // CRITERION 7: Credit Score Requirement (only evaluated if product configures MIN_CREDIT_SCORE)
-  let creditScoreFailed = false;
+  // CRITERION 7: MIN_CREDIT_SCORE (only evaluated if active rule exists)
   let creditScoreMissing = false;
+  let configuredCreditLimitText = "";
+  if (creditEntry) {
+    const { rule, validation } = creditEntry;
+    const reqLabel = formatNumericRuleRequirement(creditEntry, "");
+    configuredCreditLimitText =
+      validation.parsed.kind === "range"
+        ? `${validation.parsed.min}–${validation.parsed.max}`
+        : `${rule.operator} ${validation.normalizedThreshold}`;
 
-  if (minCreditScore !== null) {
     if (applicant.creditScore === undefined || applicant.creditScore === null) {
       creditScoreMissing = true;
-      criteria.push({
+      const missingCriterion: ExplainedCriterion = {
         criterion: "Credit Score Requirement",
         applicantValue: "Not provided",
-        requiredValue: `${minCreditScore} or higher`,
+        requiredValue: reqLabel,
         status: "FAIL",
-        explanation: `Credit bureau score was not provided. ${product.name} requires a minimum credit score of ${minCreditScore} before full eligibility can be confirmed.`,
-        isMandatory: true,
-      });
-    } else if (applicant.creditScore < minCreditScore) {
-      creditScoreFailed = true;
-      criteria.push({
-        criterion: "Credit Score Requirement",
-        applicantValue: `${applicant.creditScore}`,
-        requiredValue: `${minCreditScore} or higher`,
-        status: "FAIL",
-        explanation: `Credit score of ${applicant.creditScore} is below the mandatory minimum threshold of ${minCreditScore} required for ${product.name}.`,
-        isMandatory: true,
-      });
-      reasons.push(
-        `Credit score of ${applicant.creditScore} is below the mandatory minimum threshold of ${minCreditScore} required for ${product.name}.`
-      );
+        explanation: `Credit bureau score was not provided. ${product.name} evaluates ${rule.name} (${configuredCreditLimitText}) before confirming full eligibility.`,
+        isMandatory: rule.isMandatory,
+        ruleId: rule.id,
+        ruleCode: rule.ruleCode,
+        category: validation.category,
+        operator: rule.operator,
+        thresholdValue: validation.normalizedThreshold,
+        weight: rule.weight,
+      };
+      criteria.push(missingCriterion);
+      activeRuleCriteria.push(missingCriterion);
     } else {
-      criteria.push({
+      const passed = evaluateNumericOperator(
+        applicant.creditScore,
+        validation.operator,
+        validation.parsed
+      );
+      const defaultFail = `Credit score of ${applicant.creditScore} fails ${rule.name} (${configuredCreditLimitText}).`;
+      const creditCriterion: ExplainedCriterion = {
         criterion: "Credit Score Requirement",
         applicantValue: `${applicant.creditScore}`,
-        requiredValue: `${minCreditScore} or higher`,
-        status: "PASS",
-        explanation: `Credit score of ${applicant.creditScore} meets or exceeds the minimum threshold of ${minCreditScore} for ${product.name}.`,
-        isMandatory: true,
-      });
+        requiredValue: reqLabel,
+        status: passed ? "PASS" : "FAIL",
+        explanation: passed
+          ? `Credit score of ${applicant.creditScore} satisfies ${rule.name} (${configuredCreditLimitText}) for ${product.name}.`
+          : rule.errorMessage?.trim() || defaultFail,
+        isMandatory: rule.isMandatory,
+        ruleId: rule.id,
+        ruleCode: rule.ruleCode,
+        category: validation.category,
+        operator: rule.operator,
+        thresholdValue: validation.normalizedThreshold,
+        weight: rule.weight,
+      };
+      recordRuleOutcome(creditEntry, creditCriterion, defaultFail);
+    }
+  }
+
+  // Product-level limits when TENURE_RANGE rule is not active
+  if (!tenureEntry) {
+    const productTenurePassed =
+      requestedTenureMonths >= product.minTenureMonths &&
+      requestedTenureMonths <= product.maxTenureMonths;
+    criteria.push({
+      criterion: "Loan Tenure Range (Product Terms)",
+      applicantValue: `${requestedTenureMonths} months (${(requestedTenureMonths / 12).toFixed(1)} years)`,
+      requiredValue: `${product.minTenureMonths} to ${product.maxTenureMonths} months (${formatTenureYearsLabel(product.minTenureMonths, product.maxTenureMonths)})`,
+      status: productTenurePassed ? "PASS" : "FAIL",
+      explanation: productTenurePassed
+        ? `Requested tenure of ${requestedTenureMonths} months is within product terms (${product.minTenureMonths}–${product.maxTenureMonths} months).`
+        : `Requested tenure of ${requestedTenureMonths} months is outside product terms (${product.minTenureMonths}–${product.maxTenureMonths} months).`,
+      isMandatory: true,
+      category: "TENURE",
+    });
+    if (!productTenurePassed) {
+      mandatoryFailuresCount += 1;
+      reasons.push(
+        `Requested tenure of ${requestedTenureMonths} months is outside product limits (${product.minTenureMonths} to ${product.maxTenureMonths} months).`
+      );
     }
   }
 
@@ -367,6 +611,7 @@ export function evaluateLoanEligibility(
     status: amountWithinProductLimits ? "PASS" : "FAIL",
     explanation: amountLimitExplanation,
     isMandatory: true,
+    category: "LOAN_AMOUNT",
   });
 
   // CRITERION 9: Borrowing Capacity vs Requested Amount
@@ -375,10 +620,10 @@ export function evaluateLoanEligibility(
   if (maxEligibleAmount <= 0) {
     capacityExplanation =
       availableMonthlyCapacity <= 0
-        ? `Calculated borrowing capacity is ₹0 because existing monthly debt obligations (${formatCurrencyINR(applicant.existingMonthlyEmi)}) leave no remaining headroom under the ${maxFoirThreshold.toFixed(2)}% FOIR limit.`
+        ? `Calculated borrowing capacity is ₹0 because existing monthly debt obligations (${formatCurrencyINR(applicant.existingMonthlyEmi)}) leave no remaining headroom under the ${capacityFoirLimit.toFixed(2)}% repayment limit.`
         : `Available monthly EMI headroom (${formatCurrencyINR(availableMonthlyCapacity)}) supports less than the ₹5,000 minimum loan sizing unit for this tenure and rate.`;
   } else if (requestedAmount > maxEligibleAmount) {
-    capacityExplanation = `Requested loan amount of ${formatCurrencyINR(requestedAmount)} exceeds the calculated maximum borrowing capacity of ${formatCurrencyINR(maxEligibleAmount)} based on income and FOIR constraints.`;
+    capacityExplanation = `Requested loan amount of ${formatCurrencyINR(requestedAmount)} exceeds the calculated maximum borrowing capacity of ${formatCurrencyINR(maxEligibleAmount)} based on income and repayment constraints.`;
   }
 
   criteria.push({
@@ -388,48 +633,43 @@ export function evaluateLoanEligibility(
     status: withinBorrowingCapacity ? "PASS" : "FAIL",
     explanation: capacityExplanation,
     isMandatory: false,
+    category: "CAPACITY",
   });
 
   // Missing Information Detection
   const missingInformation: string[] = [];
   let requiresMoreInformation = false;
 
-  if (creditScoreMissing && minCreditScore !== null) {
+  if (creditScoreMissing && creditEntry) {
     requiresMoreInformation = true;
-    missingInformation.push(`Credit bureau score verification (minimum required score: ${minCreditScore})`);
+    missingInformation.push(
+      `Credit bureau score verification (policy requirement: ${configuredCreditLimitText})`
+    );
   }
   if (!applicant.employerName && normalizedEmp === "Salaried") {
     missingInformation.push("Employer organization verification");
   }
 
-  // 4. Determine Overall Result Status cleanly without contradictions
-  const mandatoryBasicCriteriaPassed =
-    agePassed &&
-    incomePassed &&
-    existingFoirPassed &&
-    tenurePassed &&
-    employmentPassed &&
-    !creditScoreFailed;
-
+  // Overall Eligibility Status Resolution (kept distinct from Risk Tier)
   let overallStatus: EligibilityStatus;
   const nextSteps: string[] = [];
 
-  if (!mandatoryBasicCriteriaPassed) {
+  if (mandatoryFailuresCount > 0) {
     overallStatus = "NOT_ELIGIBLE";
     if (belowProductMin) {
       reasons.push(
         `Requested loan amount (${formatCurrencyINR(requestedAmount)}) is below the product minimum of ${formatCurrencyINR(product.minAmount)}.`
       );
     }
-    if (creditScoreMissing && minCreditScore !== null) {
+    if (creditScoreMissing && creditEntry) {
       reasons.push(
-        `Credit bureau score is missing (minimum required score: ${minCreditScore}).`
+        `Credit bureau score is missing (policy threshold: ${configuredCreditLimitText}).`
       );
     }
     nextSteps.push(
       "Review the failed mandatory criteria above.",
       "Consider applying with a creditworthy co-applicant or clearing existing EMIs to lower your FOIR.",
-      "Re-apply once the minimum income, credit score, or employment requirement is satisfied."
+      "Re-apply once the failed mandatory eligibility requirement is satisfied."
     );
   } else if (maxEligibleAmount <= 0 || (belowProductMin && maxEligibleAmount < product.minAmount)) {
     overallStatus = "NOT_ELIGIBLE";
@@ -439,7 +679,7 @@ export function evaluateLoanEligibility(
       );
     } else {
       reasons.push(
-        `Existing debt obligations leave no available monthly capacity for additional loan servicing under the ${maxFoirThreshold.toFixed(2)}% FOIR limit.`
+        `Existing debt obligations leave no available monthly capacity for additional loan servicing under the ${capacityFoirLimit.toFixed(2)}% repayment limit.`
       );
     }
     nextSteps.push(
@@ -451,7 +691,8 @@ export function evaluateLoanEligibility(
     aboveProductMax ||
     !withinBorrowingCapacity ||
     !totalFoirPassed ||
-    creditScoreMissing
+    creditScoreMissing ||
+    optionalRuleFailures.length > 0
   ) {
     overallStatus = "CONDITIONAL";
 
@@ -467,15 +708,15 @@ export function evaluateLoanEligibility(
     if (aboveProductMax || !withinBorrowingCapacity || !totalFoirPassed) {
       if (aboveProductMax && requestedAmount > maxEligibleAmount) {
         reasons.push(
-          `Basic eligibility criteria are satisfied, but requested amount (${formatCurrencyINR(requestedAmount)}) exceeds the maximum product limit (${formatCurrencyINR(product.maxAmount)}) and exceeds maximum repayment capacity (${formatCurrencyINR(maxEligibleAmount)}).`
+          `Mandatory policy criteria are satisfied, but requested amount (${formatCurrencyINR(requestedAmount)}) exceeds the maximum product limit (${formatCurrencyINR(product.maxAmount)}) and exceeds maximum repayment capacity (${formatCurrencyINR(maxEligibleAmount)}).`
         );
       } else if (aboveProductMax) {
         reasons.push(
-          `Basic eligibility criteria are satisfied, but requested amount (${formatCurrencyINR(requestedAmount)}) exceeds the maximum product limit of ${formatCurrencyINR(product.maxAmount)}.`
+          `Mandatory policy criteria are satisfied, but requested amount (${formatCurrencyINR(requestedAmount)}) exceeds the maximum product limit of ${formatCurrencyINR(product.maxAmount)}.`
         );
       } else {
         reasons.push(
-          `Basic eligibility criteria are satisfied, but requested amount (${formatCurrencyINR(requestedAmount)}) exceeds maximum repayment capacity (${formatCurrencyINR(maxEligibleAmount)}).`
+          `Mandatory policy criteria are satisfied, but requested amount (${formatCurrencyINR(requestedAmount)}) exceeds maximum repayment capacity (${formatCurrencyINR(maxEligibleAmount)}).`
         );
       }
       nextSteps.push(
@@ -485,12 +726,18 @@ export function evaluateLoanEligibility(
       );
     }
 
-    if (creditScoreMissing && minCreditScore !== null) {
+    if (creditScoreMissing && creditEntry) {
       reasons.push(
-        `Credit bureau score is not yet provided; a minimum score of ${minCreditScore} must be verified before final eligibility confirmation.`
+        `Credit bureau score is not yet provided; policy (${configuredCreditLimitText}) must be verified before final eligibility confirmation.`
       );
       nextSteps.push(
-        `Provide or verify your credit bureau score (minimum ${minCreditScore}) to confirm full eligibility.`
+        `Provide or verify your credit bureau score (${configuredCreditLimitText}) to confirm full eligibility.`
+      );
+    }
+
+    if (optionalRuleFailures.length > 0) {
+      nextSteps.push(
+        "Address or document compensating factors for the optional policy guideline notice(s) noted above during underwriter review."
       );
     }
 
@@ -510,20 +757,20 @@ export function evaluateLoanEligibility(
     );
   }
 
-  // 5. Filter Applicable Document Requirements
-  const applicableDocuments: DocumentItem[] = documents
-    .filter((doc) => {
-      if (!doc.employmentType || doc.employmentType === "ALL") return true;
-      if (normalizedEmp === "Salaried" && doc.employmentType === "SALARIED") return true;
-      if (normalizedEmp === "Self-employed" && (doc.employmentType === "SELF_EMPLOYED" || doc.employmentType.includes("SELF"))) return true;
-      return false;
-    })
-    .map((doc) => ({
-      documentType: doc.documentType,
-      name: doc.name,
-      description: doc.description,
-      isMandatory: doc.isMandatory,
-    }));
+  const riskAssessment = computeDeterministicRiskAssessment({
+    policyValid: true,
+    activeRuleCriteria,
+    totalFoirPercentage: totalFoir,
+    maxFoirLimit: effectiveFoirCeiling,
+    creditScore: applicant.creditScore,
+    minCreditScoreConfigured: Boolean(creditEntry),
+    workExperienceYears: applicant.workExperienceYears,
+    employmentType: applicant.employmentType,
+    employerName: applicant.employerName,
+    mandatoryPolicyFailuresCount:
+      mandatoryFailuresCount + (overallStatus === "NOT_ELIGIBLE" && mandatoryFailuresCount === 0 ? 1 : 0),
+    requiresMoreInformation,
+  });
 
   return {
     status: overallStatus,
@@ -543,8 +790,8 @@ export function evaluateLoanEligibility(
       name: product.name,
       minAmount: product.minAmount,
       maxAmount: product.maxAmount,
-      minTenureMonths: minTenureMonths,
-      maxTenureMonths: maxTenureMonths,
+      minTenureMonths: resolvedMinTenure,
+      maxTenureMonths: resolvedMaxTenure,
       indicativeInterestRate: indicativeRate,
       processingFeePercentage: product.processingFeePercentage,
     },
@@ -558,5 +805,11 @@ export function evaluateLoanEligibility(
     evaluatedAt: new Date().toISOString(),
     requiresMoreInformation,
     missingInformation: missingInformation.length > 0 ? missingInformation : undefined,
+    optionalRuleFailures: optionalRuleFailures.length > 0 ? optionalRuleFailures : undefined,
+    policyConfigurationStatus: {
+      isValid: true,
+      errors: [],
+    },
+    riskAssessment,
   };
 }

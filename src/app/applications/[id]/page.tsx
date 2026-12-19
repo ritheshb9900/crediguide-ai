@@ -882,8 +882,16 @@ export default function ApplicationDetailPage() {
                   )}
                   <div className="space-y-0.5 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900 dark:text-white">
+                      <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                         {c.criterionName}
+                        {(c as { isMandatory?: boolean }).isMandatory !== undefined && (
+                          <Badge
+                            variant={(c as { isMandatory?: boolean }).isMandatory ? "outline" : "secondary"}
+                            className="text-[9px] px-1.5 py-0"
+                          >
+                            {(c as { isMandatory?: boolean }).isMandatory ? "Mandatory" : "Optional"}
+                          </Badge>
+                        )}
                       </span>
                       <span className="text-[11px] text-slate-500">
                         Actual: <strong>{c.actualValue}</strong> • Required: {c.expectedValue}

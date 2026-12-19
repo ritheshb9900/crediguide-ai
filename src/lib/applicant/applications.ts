@@ -711,7 +711,7 @@ export function serializeApplicantApplicationDetail(app: {
             foir: resolvedFoir.existingFoirPercentage,
             existingFoirPercentage: resolvedFoir.existingFoirPercentage,
             totalFoirPercentage: resolvedFoir.totalFoirPercentage,
-            summary: app.assessment.summary,
+            summary: app.assessment.summary.replace(/^\[Risk Score:[^\]]+\]\s*/i, ""),
             disclaimer: app.assessment.disclaimer,
             createdAt: app.assessment.createdAt.toISOString(),
             criteria: app.assessment.criteria.map((c) => ({
@@ -751,6 +751,7 @@ export function formatEligibilityPreviewPayload(
     nextSteps: result.nextSteps,
     requiresMoreInformation: result.requiresMoreInformation ?? false,
     missingInformation: result.missingInformation ?? [],
+    optionalRuleFailures: result.optionalRuleFailures ?? [],
     disclaimer: result.disclaimer,
     evaluatedAt: result.evaluatedAt,
   };

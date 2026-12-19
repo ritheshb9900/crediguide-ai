@@ -28,6 +28,7 @@ import {
   SupportedRuleOperator,
   validateRuleConfiguration,
 } from "@/lib/admin/governance";
+import { detectPolicyRuleConflicts } from "@/services/eligibility/policy-rules";
 
 const UNDER_REVIEW_STATUSES: readonly ApplicationStatus[] = [
   ApplicationStatus.UNDER_REVIEW,
@@ -828,8 +829,35 @@ export async function getProductDetailForAdmin(
     );
   }
 
+  const policyAnalysis = detectPolicyRuleConflicts(
+    product.rules.map((r) => ({
+      id: r.id,
+      productId: r.productId,
+      ruleCode: r.ruleCode,
+      name: r.name,
+      description: r.description,
+      category: r.category,
+      operator: r.operator,
+      thresholdValue: r.thresholdValue,
+      weight: r.weight,
+      isMandatory: r.isMandatory,
+      errorMessage: r.errorMessage,
+      isActive: r.isActive,
+    }))
+  );
+  const totalActiveWeight = product.rules
+    .filter((r) => r.isActive)
+    .reduce((acc, r) => acc + r.weight, 0);
+
   return {
     product: serializeAdminProductSummary(product),
+    policyHealth: {
+      isValid: policyAnalysis.isValid,
+      errors: policyAnalysis.errors,
+      duplicateRuleCodes: policyAnalysis.duplicateRuleCodes,
+      activeRuleCount: policyAnalysis.activeRules.length,
+      totalActiveWeight,
+    },
     rules: product.rules.map((r) => ({
       id: r.id,
       productId: r.productId,
@@ -1121,6 +1149,12 @@ export async function createEligibilityRuleByAdmin(params: {
   }
 
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id" FROM "loan_products"
+      WHERE "id" = ${params.productId}
+      FOR UPDATE
+    `;
+
     const product = await tx.loanProduct.findUnique({
       where: { id: params.productId },
       select: { id: true, productCode: true },
@@ -1144,6 +1178,24 @@ export async function createEligibilityRuleByAdmin(params: {
         "VALIDATION_FAILED",
         validation.message
       );
+    }
+
+    if (params.input.isActive !== false) {
+      const conflictingRule = await tx.eligibilityRule.findFirst({
+        where: {
+          productId: product.id,
+          ruleCode: params.input.ruleCode,
+          isActive: true,
+        },
+        select: { id: true, name: true },
+      });
+      if (conflictingRule) {
+        throw new ApplicationServiceError(
+          409,
+          "DUPLICATE_ACTIVE_RULE",
+          `An active ${params.input.ruleCode} rule ('${conflictingRule.name}') already exists for this product. Deactivate or edit the existing rule instead.`
+        );
+      }
     }
 
     const rule = await tx.eligibilityRule.create({
@@ -1175,6 +1227,8 @@ export async function createEligibilityRuleByAdmin(params: {
           ruleCode: rule.ruleCode,
           operator: rule.operator,
           thresholdValue: rule.thresholdValue,
+          weight: rule.weight,
+          isMandatory: rule.isMandatory,
           isActive: rule.isActive,
         },
       },
@@ -1212,6 +1266,14 @@ export async function updateEligibilityRuleByAdmin(params: {
 
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`
+      SELECT lp."id"
+      FROM "loan_products" lp
+      INNER JOIN "eligibility_rules" er ON er."productId" = lp."id"
+      WHERE er."id" = ${params.ruleId}
+      FOR UPDATE OF lp
+    `;
+
+    await tx.$queryRaw`
       SELECT "id" FROM "eligibility_rules"
       WHERE "id" = ${params.ruleId}
       FOR UPDATE
@@ -1234,6 +1296,7 @@ export async function updateEligibilityRuleByAdmin(params: {
       existing.operator) as SupportedRuleOperator;
     const nextThreshold =
       params.input.thresholdValue ?? existing.thresholdValue;
+    const nextIsActive = params.input.isActive ?? existing.isActive;
 
     const validation = validateRuleConfiguration({
       ruleCode: existing.ruleCode as SupportedRuleCode,
@@ -1246,6 +1309,25 @@ export async function updateEligibilityRuleByAdmin(params: {
         "VALIDATION_FAILED",
         validation.message
       );
+    }
+
+    if (nextIsActive) {
+      const conflictingRule = await tx.eligibilityRule.findFirst({
+        where: {
+          productId: existing.productId,
+          ruleCode: existing.ruleCode,
+          isActive: true,
+          id: { not: existing.id },
+        },
+        select: { id: true, name: true },
+      });
+      if (conflictingRule) {
+        throw new ApplicationServiceError(
+          409,
+          "DUPLICATE_ACTIVE_RULE",
+          `Cannot keep or activate ${existing.ruleCode} while another active rule ('${conflictingRule.name}') exists for this product.`
+        );
+      }
     }
 
     if (existing.isActive && params.input.isActive === false) {

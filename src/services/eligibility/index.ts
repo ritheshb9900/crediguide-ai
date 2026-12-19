@@ -157,6 +157,15 @@ export async function assessLoanEligibility(
     documents,
   });
 
+  if (evaluationResult.policyConfigurationStatus?.isValid === false) {
+    throw new EligibilityServiceError(
+      409,
+      "POLICY_CONFIGURATION_INVALID",
+      evaluationResult.policyConfigurationStatus.errors.join(" "),
+      { policyErrors: evaluationResult.policyConfigurationStatus.errors }
+    );
+  }
+
   // 4. Validate FOIR percentage against persisted Decimal(5, 2) ceiling [0, 999.99]
   const foirPercent = parsePersistableFoirPercentage(
     evaluationResult.financialMetrics.existingFoirPercentage
@@ -182,6 +191,9 @@ export async function assessLoanEligibility(
       : null;
 
   if (verifiedApplicantId) {
+    const riskScorePrefix = evaluationResult.riskAssessment
+      ? `[Risk Score: ${evaluationResult.riskAssessment.score}/100 • Tier: ${evaluationResult.riskAssessment.tier}] `
+      : "";
     try {
       await dataProvider.saveAssessment({
         applicantId: verifiedApplicantId,
@@ -193,19 +205,21 @@ export async function assessLoanEligibility(
         indicativeInterestRate: evaluationResult.financialMetrics.indicativeInterestRate,
         indicativeEmi: evaluationResult.financialMetrics.proposedMonthlyEmi,
         foir: foirPercent,
-        confidenceScore: 1.0,
+        confidenceScore: evaluationResult.riskAssessment?.confidenceScore ?? 1.0,
         riskTier:
-          evaluationResult.status === "ELIGIBLE"
+          evaluationResult.riskAssessment?.tier ??
+          (evaluationResult.status === "ELIGIBLE"
             ? "LOW"
             : evaluationResult.status === "CONDITIONAL"
             ? "MODERATE"
-            : "HIGH",
-        summary: evaluationResult.reasons.join(" "),
+            : "HIGH"),
+        summary: `${riskScorePrefix}${evaluationResult.reasons.join(" ")}`,
         disclaimer: evaluationResult.disclaimer,
         source: options.source ?? "DETERMINISTIC_API",
         criteria: evaluationResult.criteria.map((c) => ({
+          ruleId: c.ruleId ?? null,
           criterionName: c.criterion,
-          criterionCategory: inferCriterionCategory(c.criterion),
+          criterionCategory: c.category ?? inferCriterionCategory(c.criterion),
           passed: c.status === "PASS",
           actualValue: c.applicantValue,
           expectedValue: c.requiredValue,
@@ -224,3 +238,5 @@ export async function assessLoanEligibility(
 
 export * from "./engine";
 export * from "./financial-math";
+export * from "./policy-rules";
+export * from "./risk-scoring";

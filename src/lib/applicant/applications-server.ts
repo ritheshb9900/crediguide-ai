@@ -601,6 +601,15 @@ export async function previewApplicationEligibility(params: {
     documents,
   });
 
+  if (evaluation.policyConfigurationStatus?.isValid === false) {
+    throw new ApplicationServiceError(
+      409,
+      "POLICY_CONFIGURATION_INVALID",
+      evaluation.policyConfigurationStatus.errors.join(" "),
+      { policyErrors: evaluation.policyConfigurationStatus.errors }
+    );
+  }
+
   return formatEligibilityPreviewPayload(evaluation);
 }
 
@@ -825,6 +834,15 @@ export async function submitLoanApplication(params: {
       documents: docsData,
     });
 
+    if (evaluation.policyConfigurationStatus?.isValid === false) {
+      throw new ApplicationServiceError(
+        409,
+        "POLICY_CONFIGURATION_INVALID",
+        evaluation.policyConfigurationStatus.errors.join(" "),
+        { policyErrors: evaluation.policyConfigurationStatus.errors }
+      );
+    }
+
     const foirPercent = parsePersistableFoirPercentage(
       evaluation.financialMetrics.existingFoirPercentage
     );
@@ -836,11 +854,16 @@ export async function submitLoanApplication(params: {
       );
     }
     const riskTier =
-      evaluation.status === "ELIGIBLE"
+      evaluation.riskAssessment?.tier ??
+      (evaluation.status === "ELIGIBLE"
         ? "LOW"
         : evaluation.status === "CONDITIONAL"
         ? "MODERATE"
-        : "HIGH";
+        : "HIGH");
+    const confidenceScore = evaluation.riskAssessment?.confidenceScore ?? 1.0;
+    const riskScorePrefix = evaluation.riskAssessment
+      ? `[Risk Score: ${evaluation.riskAssessment.score}/100 • Tier: ${riskTier}] `
+      : "";
 
     // 6. Persist EligibilityAssessment & AssessmentCriterion records
     const persistedAssessment = await tx.eligibilityAssessment.create({
@@ -860,9 +883,9 @@ export async function submitLoanApplication(params: {
           evaluation.financialMetrics.proposedMonthlyEmi.toFixed(2)
         ),
         foir: new Prisma.Decimal(foirPercent.toFixed(2)),
-        confidenceScore: 1.0,
+        confidenceScore,
         riskTier,
-        summary: evaluation.reasons.join(" "),
+        summary: `${riskScorePrefix}${evaluation.reasons.join(" ")}`,
         disclaimer: evaluation.disclaimer,
         source: "PORTAL",
         criteria: {
@@ -872,9 +895,9 @@ export async function submitLoanApplication(params: {
               application.product.rules
             );
             return {
-              ruleId: ruleMeta.ruleId,
+              ruleId: c.ruleId ?? ruleMeta.ruleId,
               criterionName: c.criterion,
-              criterionCategory: ruleMeta.category,
+              criterionCategory: c.category ?? ruleMeta.category,
               passed: c.status === "PASS",
               actualValue: c.applicantValue,
               expectedValue: c.requiredValue,
@@ -939,7 +962,21 @@ export async function submitLoanApplication(params: {
           requestedTenureMonths: application.requestedTenureMonths,
           assessmentId: persistedAssessment.id,
           assessmentStatus: evaluation.status,
+          riskScore: evaluation.riskAssessment?.score ?? null,
+          riskTier,
+          confidenceScore,
           documentCount: application.documents.length,
+          evaluatedPolicySnapshot: evaluation.criteria
+            .filter((c) => c.ruleId && c.ruleCode && (c.weight ?? 0) >= 0 && c.category !== "FOIR_TOTAL")
+            .map((c) => ({
+              ruleId: c.ruleId,
+              ruleCode: c.ruleCode,
+              operator: c.operator ?? null,
+              thresholdValue: c.thresholdValue ?? null,
+              weight: c.weight ?? 0,
+              isMandatory: Boolean(c.isMandatory),
+              passed: c.status === "PASS",
+            })),
         },
       },
       tx

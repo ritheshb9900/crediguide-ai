@@ -101,7 +101,9 @@ interface PreviewResultData {
     requiredValue: string;
     status: "PASS" | "FAIL";
     explanation: string;
+    isMandatory?: boolean;
   }>;
+  optionalRuleFailures?: string[];
   reasons: string[];
   disclaimer: string;
 }
@@ -1449,7 +1451,14 @@ function NewApplicationWizardContent() {
                           <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0 mt-0.5" />
                         )}
                         <div>
-                          <span className="font-semibold block">{c.criterion}</span>
+                          <span className="font-semibold flex items-center gap-1.5">
+                            {c.criterion}
+                            {c.isMandatory !== undefined && (
+                              <Badge variant={c.isMandatory ? "outline" : "secondary"} className="text-[9px] px-1 py-0">
+                                {c.isMandatory ? "Mandatory" : "Optional"}
+                              </Badge>
+                            )}
+                          </span>
                           <span className="text-[11px] text-slate-500">
                             {c.applicantValue} (Req: {c.requiredValue})
                           </span>

@@ -95,16 +95,20 @@ interface OfficerApplicationDetail {
     foir: number | null;
     existingFoirPercentage?: number | null;
     totalFoirPercentage?: number | null;
+    confidenceScore?: number | null;
     riskTier: string | null;
+    riskScore?: number | null;
     summary: string;
     disclaimer: string;
     criteria: Array<{
       id: string;
       criterionName: string;
+      criterionCategory?: string;
       passed: boolean;
       actualValue: string;
       expectedValue: string;
       explanation: string;
+      isMandatory?: boolean;
     }>;
   } | null;
   reviews: OfficerReviewHistoryItem[];
@@ -447,12 +451,32 @@ export default function OfficerApplicationWorkspacePage() {
                 {application.assessment.summary}
               </CardDescription>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {application.assessment.riskTier && (
-                <Badge variant="outline">Risk: {application.assessment.riskTier}</Badge>
+                <Badge
+                  variant={
+                    application.assessment.riskTier === "LOW"
+                      ? "success"
+                      : application.assessment.riskTier === "HIGH"
+                      ? "destructive"
+                      : "outline"
+                  }
+                >
+                  Risk Tier: {application.assessment.riskTier}
+                  {application.assessment.riskScore !== null &&
+                  application.assessment.riskScore !== undefined
+                    ? ` (${application.assessment.riskScore}/100)`
+                    : ""}
+                </Badge>
               )}
+              {application.assessment.confidenceScore !== null &&
+                application.assessment.confidenceScore !== undefined && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    Data Confidence: {Math.round(application.assessment.confidenceScore * 100)}%
+                  </Badge>
+                )}
               <Badge variant={application.assessment.status === "ELIGIBLE" ? "success" : "info"}>
-                {application.assessment.status}
+                Eligibility: {application.assessment.status}
               </Badge>
             </div>
           </CardHeader>
@@ -519,8 +543,13 @@ export default function OfficerApplicationWorkspacePage() {
                   )}
                   <div className="flex-1 space-y-0.5">
                     <div className="flex flex-wrap justify-between gap-2">
-                      <span className="font-semibold text-slate-900 dark:text-white">
+                      <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                         {c.criterionName}
+                        {c.isMandatory !== undefined && (
+                          <Badge variant={c.isMandatory ? "outline" : "secondary"} className="text-[9px] px-1.5 py-0">
+                            {c.isMandatory ? "Mandatory" : "Optional"}
+                          </Badge>
+                        )}
                       </span>
                       <span className="text-[11px] text-slate-500">
                         Actual: <strong>{c.actualValue}</strong> • Req: {c.expectedValue}

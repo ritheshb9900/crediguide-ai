@@ -228,6 +228,7 @@ export class PrismaLoanDataProvider implements ILoanDataProvider {
           criteria: data.criteria
             ? {
                 create: data.criteria.map((c) => ({
+                  ...(c.ruleId ? { ruleId: c.ruleId } : {}),
                   criterionName: c.criterionName,
                   criterionCategory: c.criterionCategory,
                   passed: c.passed,

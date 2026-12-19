@@ -261,6 +261,18 @@ export const OfficerTransitionSchema = z
 
 export type OfficerTransitionInput = z.infer<typeof OfficerTransitionSchema>;
 
+function extractRiskScoreFromSummary(summary: string | null | undefined): number | null {
+  if (!summary) return null;
+  const match = summary.match(/^\[Risk Score:\s*(\d+)\s*\/\s*100\b/i);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function stripRiskScorePrefix(summary: string): string {
+  return summary.replace(/^\[Risk Score:[^\]]+\]\s*/i, "");
+}
+
 export interface OfficerQueueRecord {
   id: string;
   applicationNumber: string;
@@ -354,6 +366,9 @@ export function serializeOfficerQueueItem(app: OfficerQueueRecord) {
           return {
             status: app.assessment.status,
             riskTier: app.assessment.riskTier,
+            riskScore: extractRiskScoreFromSummary(
+              (app.assessment as { summary?: string }).summary
+            ),
             foir: resolvedFoir.existingFoirPercentage,
             existingFoirPercentage: resolvedFoir.existingFoirPercentage,
             totalFoirPercentage: resolvedFoir.totalFoirPercentage,
@@ -650,7 +665,8 @@ export function serializeOfficerApplicationDetail(app: OfficerDetailRecord) {
             totalFoirPercentage: resolvedFoir.totalFoirPercentage,
             confidenceScore: app.assessment.confidenceScore,
             riskTier: app.assessment.riskTier,
-            summary: app.assessment.summary,
+            riskScore: extractRiskScoreFromSummary(app.assessment.summary),
+            summary: stripRiskScorePrefix(app.assessment.summary),
             disclaimer: app.assessment.disclaimer,
             source: app.assessment.source,
             createdAt: app.assessment.createdAt.toISOString(),
