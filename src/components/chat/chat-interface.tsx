@@ -65,14 +65,35 @@ const INITIAL_CONVERSATION_STATE: ConversationState = {
   conversationHistory: [INITIAL_WELCOME_MESSAGE],
 };
 
-const DEMO_PROMPTS = [
-  "I need an 8 lakh personal loan.",
-  "60000",
-  "Salaried",
-  "5000",
-  "28",
-  "5 years",
-];
+function getContextualPrompts(missingFields: string[]): string[] {
+  if (missingFields.length === 0) {
+    return [];
+  }
+  switch (missingFields[0]) {
+    case "requestedAmount":
+      return [
+        "I need an 8 lakh personal loan.",
+        "₹5,00,000 personal loan",
+        "₹12 lakh loan",
+      ];
+    case "monthlyNetIncome":
+      return [
+        "₹60,000 monthly income",
+        "₹85,000 per month",
+        "1.2 lakh monthly income",
+      ];
+    case "employmentType":
+      return ["Salaried", "Self-employed"];
+    case "existingMonthlyEmi":
+      return ["₹5,000 existing EMI", "No existing EMI (0)", "₹12,000 per month"];
+    case "age":
+      return ["28 years old", "35 years old", "42"];
+    case "requestedTenureMonths":
+      return ["5 years (60 months)", "3 years (36 months)", "4 years"];
+    default:
+      return [];
+  }
+}
 
 export function ChatInterface() {
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_WELCOME_MESSAGE]);
@@ -89,24 +110,20 @@ export function ChatInterface() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Auto scroll to bottom when messages change
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
+  // Scroll chat feed internally without scrolling the outer homepage window away from the hero.
+  const hasInteractedRef = useRef(false);
   useEffect(() => {
-    scrollToBottom();
+    if (!hasInteractedRef.current) {
+      return;
+    }
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages, isLoading, assessment]);
-
-  // Focus input on load
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
 
   const handleSendMessage = async (textToSend?: string) => {
     const messageContent = (textToSend || input).trim();
     if (!messageContent || isLoading) return;
 
+    hasInteractedRef.current = true;
     setError(null);
     setInput("");
 
@@ -171,9 +188,11 @@ export function ChatInterface() {
       );
     } finally {
       setIsLoading(false);
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 50);
+      if (hasInteractedRef.current) {
+        setTimeout(() => {
+          inputRef.current?.focus();
+        }, 50);
+      }
     }
   };
 
@@ -205,6 +224,8 @@ export function ChatInterface() {
     setMessages((prev) => [...prev, infoMessage]);
   };
 
+  const contextualPrompts = getContextualPrompts(conversationState.missingFields);
+
   return (
     <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-4">
       {/* Top Banner & Control Bar */}
@@ -219,7 +240,7 @@ export function ChatInterface() {
                 Personal Loan Eligibility Chatbot
               </h2>
               <Badge variant="success" className="text-[10px] font-semibold">
-                Live Prototype
+                Preliminary Assessment
               </Badge>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -235,6 +256,8 @@ export function ChatInterface() {
             variant="outline"
             size="sm"
             onClick={() => setIsMobilePanelOpen(!isMobilePanelOpen)}
+            aria-expanded={isMobilePanelOpen}
+            aria-controls="chat-progress-panel"
             className="lg:hidden text-xs flex items-center gap-1.5"
           >
             <span>Progress ({conversationState.collectedFields.length}/6)</span>
@@ -261,22 +284,27 @@ export function ChatInterface() {
       {/* Main Grid: Chat Area + Side Progress Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Main Chat Area (8 cols on desktop) */}
-        <div className="lg:col-span-8 flex flex-col h-[700px] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div className="lg:col-span-8 flex flex-col h-[500px] sm:h-[600px] lg:h-[680px] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
           {/* Chat Header Status */}
-          <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between">
+          <div className="px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Loan Assistant Online
               </span>
             </div>
             <span className="text-[11px] text-slate-500">
-              Interactive Stage 3C Interface
+              Deterministic Policy Assessment
             </span>
           </div>
 
           {/* Messages Scroll Area */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <div
+            role="log"
+            aria-live="polite"
+            aria-label="Chat conversation history"
+            className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"
+          >
             {messages.map((msg) => (
               <MessageBubble key={msg.id} message={msg} />
             ))}
@@ -307,29 +335,31 @@ export function ChatInterface() {
 
           {/* Error Banner */}
           {error && (
-            <div className="mx-4 mb-2 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+            <div role="alert" className="mx-4 mb-2 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Quick Demo Suggestion Chips */}
-          <div className="px-4 py-2 bg-slate-50/60 dark:bg-slate-900/40 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto text-xs">
-            <span className="text-[11px] font-semibold text-slate-400 shrink-0 flex items-center gap-1">
-              <Sparkles className="h-3 w-3 text-blue-500" /> Suggested:
-            </span>
-            {DEMO_PROMPTS.map((prompt, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleSendMessage(prompt)}
-                disabled={isLoading}
-                className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 text-slate-700 dark:text-slate-300 text-[11px] whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
+          {/* Contextual Suggested Prompts */}
+          {contextualPrompts.length > 0 && (
+            <div className="px-4 py-2 bg-slate-50/60 dark:bg-slate-900/40 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto text-xs">
+              <span className="text-[11px] font-semibold text-slate-500 shrink-0 flex items-center gap-1">
+                <Sparkles className="h-3 w-3 text-blue-500" aria-hidden="true" /> Suggested:
+              </span>
+              {contextualPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => handleSendMessage(prompt)}
+                  disabled={isLoading}
+                  className="min-h-9 px-3 py-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 text-slate-700 dark:text-slate-300 text-[11px] whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Chat Input Bar */}
           <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -340,7 +370,11 @@ export function ChatInterface() {
               }}
               className="flex items-center gap-2"
             >
+              <label htmlFor="chat-message-input" className="sr-only">
+                Message to CrediGuide Loan Assistant
+              </label>
               <input
+                id="chat-message-input"
                 ref={inputRef}
                 type="text"
                 value={input}
@@ -364,9 +398,10 @@ export function ChatInterface() {
           </div>
         </div>
 
-        {/* Side Panel: Application Progress (4 cols on desktop) */}
+        {/* Side Panel: Application Progress (4 cols on desktop; appears above chat when toggled on mobile) */}
         <div
-          className={`lg:col-span-4 ${
+          id="chat-progress-panel"
+          className={`order-first lg:order-last lg:col-span-4 ${
             isMobilePanelOpen ? "block" : "hidden lg:block"
           }`}
         >

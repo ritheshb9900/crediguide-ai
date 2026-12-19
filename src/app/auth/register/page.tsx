@@ -420,7 +420,7 @@ export function RegisterForm({ onSuccess, registerFn }: RegisterFormProps) {
           <span>Already have an account? </span>
           <Link
             href="/auth/login"
-            className="ml-1 font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline transition-colors"
+            className="ml-1 inline-flex items-center min-h-11 sm:min-h-0 px-1 font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline transition-colors"
           >
             Sign in here
           </Link>

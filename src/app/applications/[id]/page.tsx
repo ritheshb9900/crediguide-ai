@@ -409,9 +409,9 @@ export default function ApplicationDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/applications"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+          className="inline-flex items-center min-h-11 sm:min-h-0 gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to My Applications
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to My Applications
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -474,6 +474,7 @@ export default function ApplicationDetailPage() {
               value={withdrawReason}
               onChange={(e) => setWithdrawReason(e.target.value)}
               placeholder="Optional reason for withdrawal (e.g. No longer required)"
+              aria-label="Reason for application withdrawal"
               maxLength={300}
               className="flex h-9 w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 dark:border-amber-700 dark:bg-slate-900 dark:text-white"
             />

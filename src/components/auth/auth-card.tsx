@@ -15,6 +15,7 @@ export interface AuthCardProps {
   title: string;
   description?: string;
   badgeText?: string;
+  titleAs?: "h1" | "h2" | "h3";
   children?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
@@ -24,6 +25,7 @@ export function AuthCard({
   title,
   description,
   badgeText = "Enterprise Portal",
+  titleAs = "h1",
   children,
   footer,
   className,
@@ -53,7 +55,10 @@ export function AuthCard({
 
         {/* Card Heading & Subheading */}
         <div className="space-y-1">
-          <CardTitle className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+          <CardTitle
+            as={titleAs}
+            className="text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl"
+          >
             {title}
           </CardTitle>
           {description && (

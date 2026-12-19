@@ -198,48 +198,85 @@ export default function AdminAuditLogsPage() {
               No audit log entries match your filter criteria.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                  <tr>
-                    <th className="py-3 px-6">Timestamp</th>
-                    <th className="py-3 px-4">Actor & Role</th>
-                    <th className="py-3 px-4">Action</th>
-                    <th className="py-3 px-4">Entity</th>
-                    <th className="py-3 px-6">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {logs.map((l) => (
-                    <tr key={l.id}>
-                      <td className="py-3 px-6 text-slate-500 whitespace-nowrap">
-                        {formatIndianDateTime(l.timestamp)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="block font-medium text-slate-900 dark:text-white">
-                          {l.actorEmail || "System"}
-                        </span>
-                        {l.actorRole && (
-                          <Badge variant="outline" className="text-[10px] mt-0.5">
-                            {l.actorRole}
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 font-mono font-semibold text-slate-900 dark:text-white">
-                        {l.action}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="font-semibold block">{l.entityType}</span>
-                        <span className="font-mono text-[10px] text-slate-500">{l.entityId}</span>
-                      </td>
-                      <td className="py-3 px-6 font-mono text-[11px] text-slate-600 dark:text-slate-400 max-w-md truncate">
-                        {l.details ? JSON.stringify(l.details) : "—"}
-                      </td>
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <tr>
+                      <th className="py-3 px-6">Timestamp</th>
+                      <th className="py-3 px-4">Actor & Role</th>
+                      <th className="py-3 px-4">Action</th>
+                      <th className="py-3 px-4">Entity</th>
+                      <th className="py-3 px-6">Details</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {logs.map((l) => (
+                      <tr key={l.id}>
+                        <td className="py-3 px-6 text-slate-500 whitespace-nowrap">
+                          {formatIndianDateTime(l.timestamp)}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="block font-medium text-slate-900 dark:text-white">
+                            {l.actorEmail || "System"}
+                          </span>
+                          {l.actorRole && (
+                            <Badge variant="outline" className="text-[10px] mt-0.5">
+                              {l.actorRole}
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold text-slate-900 dark:text-white">
+                          {l.action}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="font-semibold block">{l.entityType}</span>
+                          <span className="font-mono text-[10px] text-slate-500">{l.entityId}</span>
+                        </td>
+                        <td className="py-3 px-6 font-mono text-[11px] text-slate-600 dark:text-slate-400 max-w-md truncate">
+                          {l.details ? JSON.stringify(l.details) : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Stacked Cards */}
+              <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {logs.map((l) => (
+                  <div key={l.id} className="p-4 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-slate-900 dark:text-white break-all">
+                        {l.action}
+                      </span>
+                      {l.actorRole && (
+                        <Badge variant="outline" className="text-[10px]">
+                          {l.actorRole}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      <span className="block">
+                        <strong>Time:</strong> {formatIndianDateTime(l.timestamp)}
+                      </span>
+                      <span className="block break-all">
+                        <strong>Actor:</strong> {l.actorEmail || "System"}
+                      </span>
+                      <span className="block font-mono break-all">
+                        <strong>Entity:</strong> {l.entityType} • {l.entityId}
+                      </span>
+                    </div>
+                    {l.details && (
+                      <p className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
+                        {JSON.stringify(l.details)}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

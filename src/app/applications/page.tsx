@@ -261,8 +261,8 @@ export default function ApplicantApplicationsPage() {
               Select any application to inspect documents, status history, and eligibility summary.
             </CardDescription>
           </div>
-          <Link href="/dashboard/products" className="text-xs font-medium text-blue-600 hover:underline inline-flex items-center gap-1">
-            <Briefcase className="h-3.5 w-3.5" /> Compare Loan Products
+          <Link href="/dashboard/products" className="text-xs font-medium text-blue-600 hover:underline inline-flex items-center min-h-11 sm:min-h-0 gap-1">
+            <Briefcase className="h-3.5 w-3.5" aria-hidden="true" /> Compare Loan Products
           </Link>
         </CardHeader>
 

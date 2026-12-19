@@ -872,7 +872,7 @@ function NewApplicationWizardContent() {
                           : selectedProduct.minAmount
                       }
                       onChange={(e) => setRequestedAmountInput(e.target.value)}
-                      className="w-full accent-blue-600 cursor-pointer"
+                      className="w-full min-h-11 md:min-h-0 py-3 md:py-1 accent-blue-600 cursor-pointer"
                     />
                     <div className="flex justify-between text-[11px] text-slate-500">
                       <span>Min: {formatCurrencyINR(selectedProduct.minAmount)}</span>
@@ -916,7 +916,7 @@ function NewApplicationWizardContent() {
                           : selectedProduct.minTenureMonths
                       }
                       onChange={(e) => setRequestedTenureInput(e.target.value)}
-                      className="w-full accent-blue-600 cursor-pointer"
+                      className="w-full min-h-11 md:min-h-0 py-3 md:py-1 accent-blue-600 cursor-pointer"
                     />
                     <div className="flex justify-between text-[11px] text-slate-500">
                       <span>Min: {selectedProduct.minTenureMonths} months</span>

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 
 interface AdminRule {
@@ -124,6 +125,9 @@ export default function AdminProductGovernancePage() {
     processingFeePercentage: "",
   });
   const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [confirmDeleteDoc, setConfirmDeleteDoc] =
+    useState<AdminDocRequirement | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
 
   const [newRule, setNewRule] = useState({
     ruleCode: "MIN_CREDIT_SCORE",
@@ -429,6 +433,8 @@ export default function AdminProductGovernancePage() {
   };
 
   const handleDeleteDocumentRequirement = async (reqId: string) => {
+    if (deletingDocId) return;
+    setDeletingDocId(reqId);
     setActionError(null);
     setActionSuccess(null);
     try {
@@ -436,10 +442,15 @@ export default function AdminProductGovernancePage() {
         `/api/admin/document-requirements/${encodeURIComponent(reqId)}`,
         {
           method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
           credentials: "include",
         }
       );
       const json = await res.json().catch(() => null);
+      setConfirmDeleteDoc(null);
       if (!res.ok || !json?.success) {
         setActionError(json?.message || "Failed to delete document requirement.");
         return;
@@ -448,7 +459,10 @@ export default function AdminProductGovernancePage() {
       reload();
     } catch (err) {
       console.error("[Admin Doc Req Delete] Error:", err);
+      setConfirmDeleteDoc(null);
       setActionError("Network error while deleting document requirement.");
+    } finally {
+      setDeletingDocId(null);
     }
   };
 
@@ -482,12 +496,17 @@ export default function AdminProductGovernancePage() {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between gap-3">
-        <Link href="/admin/products" className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1.5">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Loan Products
-        </Link>
-        <Button size="sm" variant="outline" onClick={reload}>
-          <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Refresh
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <Link href="/admin/products" className="inline-flex items-center min-h-11 md:min-h-0 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white gap-1.5">
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to Loan Products
+          </Link>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Product &amp; Policy Governance: {detail.product.name}
+          </h1>
+        </div>
+        <Button size="sm" variant="outline" onClick={reload} className="min-h-11 sm:min-h-8 self-start sm:self-auto">
+          <RefreshCw className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" /> Refresh
         </Button>
       </div>
 
@@ -558,8 +577,9 @@ export default function AdminProductGovernancePage() {
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Min Amount</Label>
+              <Label htmlFor="edit-prod-min-amount" className="text-xs">Min Amount</Label>
               <input
+                id="edit-prod-min-amount"
                 type="number"
                 required
                 value={prodEdit.minAmount}
@@ -568,8 +588,9 @@ export default function AdminProductGovernancePage() {
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Max Amount</Label>
+              <Label htmlFor="edit-prod-max-amount" className="text-xs">Max Amount</Label>
               <input
+                id="edit-prod-max-amount"
                 type="number"
                 required
                 value={prodEdit.maxAmount}
@@ -579,8 +600,9 @@ export default function AdminProductGovernancePage() {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs">Min Tenure</Label>
+                <Label htmlFor="edit-prod-min-tenure" className="text-xs">Min Tenure</Label>
                 <input
+                  id="edit-prod-min-tenure"
                   type="number"
                   required
                   value={prodEdit.minTenureMonths}
@@ -589,8 +611,9 @@ export default function AdminProductGovernancePage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Max Tenure</Label>
+                <Label htmlFor="edit-prod-max-tenure" className="text-xs">Max Tenure</Label>
                 <input
+                  id="edit-prod-max-tenure"
                   type="number"
                   required
                   value={prodEdit.maxTenureMonths}
@@ -600,8 +623,9 @@ export default function AdminProductGovernancePage() {
               </div>
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Min Interest Rate (%)</Label>
+              <Label htmlFor="edit-prod-min-rate" className="text-xs">Min Interest Rate (%)</Label>
               <input
+                id="edit-prod-min-rate"
                 type="number"
                 step="0.01"
                 required
@@ -611,8 +635,9 @@ export default function AdminProductGovernancePage() {
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Max Interest Rate (%)</Label>
+              <Label htmlFor="edit-prod-max-rate" className="text-xs">Max Interest Rate (%)</Label>
               <input
+                id="edit-prod-max-rate"
                 type="number"
                 step="0.01"
                 required
@@ -688,7 +713,7 @@ export default function AdminProductGovernancePage() {
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="h-7 text-[11px]"
+                      className="min-h-10 sm:min-h-0 sm:h-7 text-[11px]"
                       onClick={() =>
                         editingRuleId === r.id ? setEditingRuleId(null) : handleStartEditRule(r)
                       }
@@ -699,7 +724,7 @@ export default function AdminProductGovernancePage() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-7 text-[11px]"
+                      className="min-h-10 sm:min-h-0 sm:h-7 text-[11px]"
                       onClick={() => void handleToggleRule(r)}
                     >
                       {r.isActive ? "Deactivate" : "Activate"}
@@ -916,11 +941,11 @@ export default function AdminProductGovernancePage() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 text-[11px] text-red-600 border-red-200 hover:bg-red-50 shrink-0"
-                  disabled={d.uploadedDocumentCount > 0}
-                  onClick={() => void handleDeleteDocumentRequirement(d.id)}
+                  className="min-h-10 sm:min-h-0 sm:h-7 text-[11px] text-red-600 border-red-200 hover:bg-red-50 shrink-0"
+                  disabled={d.uploadedDocumentCount > 0 || deletingDocId === d.id}
+                  onClick={() => setConfirmDeleteDoc(d)}
                 >
-                  <Trash2 className="h-3 w-3 mr-1" /> Delete
+                  <Trash2 className="h-3 w-3 mr-1" aria-hidden="true" /> Delete
                 </Button>
               </div>
             ))}
@@ -988,6 +1013,32 @@ export default function AdminProductGovernancePage() {
           </form>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteDoc)}
+        title="Delete Document Requirement?"
+        description={
+          confirmDeleteDoc
+            ? `Permanently delete requirement "${confirmDeleteDoc.name}" (${confirmDeleteDoc.documentType}) from ${detail.product.name}? Applicants starting new drafts for this product will no longer be prompted to upload this requirement.`
+            : ""
+        }
+        confirmLabel="Delete Requirement"
+        cancelLabel="Cancel"
+        variant="destructive"
+        isPending={Boolean(
+          confirmDeleteDoc && deletingDocId === confirmDeleteDoc.id
+        )}
+        onCancel={() => {
+          if (!deletingDocId) {
+            setConfirmDeleteDoc(null);
+          }
+        }}
+        onConfirm={() => {
+          if (confirmDeleteDoc) {
+            void handleDeleteDocumentRequirement(confirmDeleteDoc.id);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { formatCurrencyINR } from "@/lib/utils";
 
@@ -89,6 +90,8 @@ export default function AdminOfficersPage() {
     approvalLimitAmount: "",
   });
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [confirmDeactivateOfficer, setConfirmDeactivateOfficer] =
+    useState<OfficerRow | null>(null);
 
   const reload = useCallback(() => {
     setIsLoading(true);
@@ -273,6 +276,7 @@ export default function AdminOfficersPage() {
           ? `${officer.employeeCode} reactivated.`
           : `${officer.employeeCode} deactivated and active sessions revoked.`
       );
+      setConfirmDeactivateOfficer(null);
       reload();
     } catch (err) {
       console.error("[Admin Officers] Toggle active error:", err);
@@ -615,79 +619,190 @@ export default function AdminOfficersPage() {
               No bank officers match the current filters.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                  <tr>
-                    <th className="py-3 px-6">Officer</th>
-                    <th className="py-3 px-4">Code & Branch</th>
-                    <th className="py-3 px-4">Department & Role</th>
-                    <th className="py-3 px-4">Approval Limit</th>
-                    <th className="py-3 px-4">Workload</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-6 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {officers.map((off) => (
-                    <tr key={off.userId}>
-                      <td className="py-3.5 px-6">
-                        <span className="font-semibold text-slate-900 dark:text-white block">
+            <>
+              {/* Mobile Card View */}
+              <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {officers.map((off) => (
+                  <div key={off.userId} className="p-4 space-y-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-sm text-slate-900 dark:text-white block truncate">
                           {off.firstName} {off.lastName}
                         </span>
-                        <span className="text-[11px] text-slate-500">{off.email}</span>
-                      </td>
-                      <td className="py-3.5 px-4 font-mono">
-                        <span className="block font-semibold">{off.employeeCode || "—"}</span>
-                        <span className="text-[11px] text-slate-500">{off.branchCode || "No branch"}</span>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="block">{off.department || "—"}</span>
-                        <span className="text-[11px] text-slate-500">{off.designation || "—"}</span>
-                      </td>
-                      <td className="py-3.5 px-4 font-semibold">
-                        {formatCurrencyINR(off.approvalLimitAmount)}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <Badge variant="info">{off.activeAssignedCount} open</Badge>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <Badge variant={off.isActive ? "success" : "destructive"}>
-                          {off.isActive ? "Active" : "Inactive"}
-                        </Badge>
-                      </td>
-                      <td className="py-3.5 px-6 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-[11px]"
-                            onClick={() => openEditForm(off)}
-                          >
-                            <Edit3 className="h-3 w-3 mr-1" /> Edit
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={off.isActive ? "outline" : "default"}
-                            className="h-7 text-[11px]"
-                            disabled={togglingUserId === off.userId}
-                            onClick={() => void handleToggleActive(off)}
-                          >
-                            <Power className="h-3 w-3 mr-1" />
-                            {off.isActive ? "Deactivate" : "Reactivate"}
-                          </Button>
-                        </div>
-                      </td>
+                        <span className="text-[11px] text-slate-500 block truncate">
+                          {off.email}
+                        </span>
+                      </div>
+                      <Badge variant={off.isActive ? "success" : "destructive"} className="shrink-0">
+                        {off.isActive ? "Active" : "Inactive"}
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                      <div>
+                        <span className="text-slate-500 block">Code &amp; Branch</span>
+                        <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                          {off.employeeCode || "—"} {off.branchCode ? `(${off.branchCode})` : ""}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Department</span>
+                        <span className="font-medium text-slate-900 dark:text-white">
+                          {off.department || "—"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Approval Limit</span>
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {formatCurrencyINR(off.approvalLimitAmount)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Workload</span>
+                        <Badge variant="info" className="mt-0.5">{off.activeAssignedCount} open</Badge>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="w-full min-h-11 text-xs"
+                        onClick={() => openEditForm(off)}
+                      >
+                        <Edit3 className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" /> Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={off.isActive ? "outline" : "default"}
+                        className="w-full min-h-11 text-xs"
+                        disabled={togglingUserId === off.userId}
+                        onClick={() => {
+                          if (off.isActive) {
+                            setConfirmDeactivateOfficer(off);
+                          } else {
+                            void handleToggleActive(off);
+                          }
+                        }}
+                      >
+                        <Power className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                        {off.isActive ? "Deactivate" : "Reactivate"}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table View */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <tr>
+                      <th className="py-3 px-6">Officer</th>
+                      <th className="py-3 px-4">Code & Branch</th>
+                      <th className="py-3 px-4">Department & Role</th>
+                      <th className="py-3 px-4">Approval Limit</th>
+                      <th className="py-3 px-4">Workload</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-6 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {officers.map((off) => (
+                      <tr key={off.userId}>
+                        <td className="py-3.5 px-6">
+                          <span className="font-semibold text-slate-900 dark:text-white block">
+                            {off.firstName} {off.lastName}
+                          </span>
+                          <span className="text-[11px] text-slate-500">{off.email}</span>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono">
+                          <span className="block font-semibold">{off.employeeCode || "—"}</span>
+                          <span className="text-[11px] text-slate-500">{off.branchCode || "No branch"}</span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="block">{off.department || "—"}</span>
+                          <span className="text-[11px] text-slate-500">{off.designation || "—"}</span>
+                        </td>
+                        <td className="py-3.5 px-4 font-semibold">
+                          {formatCurrencyINR(off.approvalLimitAmount)}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <Badge variant="info">{off.activeAssignedCount} open</Badge>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <Badge variant={off.isActive ? "success" : "destructive"}>
+                            {off.isActive ? "Active" : "Inactive"}
+                          </Badge>
+                        </td>
+                        <td className="py-3.5 px-6 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="sm:h-7 text-[11px]"
+                              onClick={() => openEditForm(off)}
+                            >
+                              <Edit3 className="h-3 w-3 mr-1" /> Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={off.isActive ? "outline" : "default"}
+                              className="sm:h-7 text-[11px]"
+                              disabled={togglingUserId === off.userId}
+                              onClick={() => {
+                                if (off.isActive) {
+                                  setConfirmDeactivateOfficer(off);
+                                } else {
+                                  void handleToggleActive(off);
+                                }
+                              }}
+                            >
+                              <Power className="h-3 w-3 mr-1" />
+                              {off.isActive ? "Deactivate" : "Reactivate"}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeactivateOfficer)}
+        title="Deactivate Bank Officer Account?"
+        description={
+          confirmDeactivateOfficer
+            ? `Deactivating ${confirmDeactivateOfficer.firstName} ${confirmDeactivateOfficer.lastName} (${confirmDeactivateOfficer.employeeCode || confirmDeactivateOfficer.email}) will immediately revoke all active database sessions and prevent portal sign-in. Existing application assignments (${confirmDeactivateOfficer.activeAssignedCount} open) and historical review records will remain preserved for admin reassignment.`
+            : ""
+        }
+        confirmLabel="Deactivate & Revoke Sessions"
+        cancelLabel="Keep Officer Active"
+        variant="destructive"
+        isPending={Boolean(
+          confirmDeactivateOfficer &&
+            togglingUserId === confirmDeactivateOfficer.userId
+        )}
+        onCancel={() => {
+          if (!togglingUserId) {
+            setConfirmDeactivateOfficer(null);
+          }
+        }}
+        onConfirm={() => {
+          if (confirmDeactivateOfficer) {
+            void handleToggleActive(confirmDeactivateOfficer);
+          }
+        }}
+      />
     </div>
   );
 }

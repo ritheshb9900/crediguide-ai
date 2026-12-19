@@ -354,7 +354,122 @@ export function OfficerReassessmentPanel({
           )}
         </CardHeader>
         <CardContent className="space-y-4 text-xs">
-          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+          {/* Mobile Stacked Financial Comparison Cards */}
+          <div className="md:hidden space-y-2.5">
+            {[
+              {
+                label: "Monthly Net Income",
+                declared: formatCurrencyINR(declaredApplicant.monthlyNetIncome),
+                verified:
+                  activeVerification?.verifiedMonthlyNetIncome !== null &&
+                  activeVerification?.verifiedMonthlyNetIncome !== undefined
+                    ? formatCurrencyINR(activeVerification.verifiedMonthlyNetIncome)
+                    : null,
+                effective: formatCurrencyINR(
+                  activeVerification?.verifiedMonthlyNetIncome ??
+                    declaredApplicant.monthlyNetIncome
+                ),
+              },
+              {
+                label: "Existing Monthly EMI",
+                declared: formatCurrencyINR(declaredApplicant.existingMonthlyEmi),
+                verified:
+                  activeVerification?.verifiedExistingMonthlyEmi !== null &&
+                  activeVerification?.verifiedExistingMonthlyEmi !== undefined
+                    ? formatCurrencyINR(activeVerification.verifiedExistingMonthlyEmi)
+                    : null,
+                effective: formatCurrencyINR(
+                  activeVerification?.verifiedExistingMonthlyEmi ??
+                    declaredApplicant.existingMonthlyEmi
+                ),
+              },
+              {
+                label: "Credit Bureau Score",
+                declared: String(declaredApplicant.creditScore ?? "Not provided"),
+                verified:
+                  activeVerification?.verifiedCreditScore !== null &&
+                  activeVerification?.verifiedCreditScore !== undefined
+                    ? String(activeVerification.verifiedCreditScore)
+                    : null,
+                effective: String(
+                  activeVerification?.verifiedCreditScore ??
+                    declaredApplicant.creditScore ??
+                    "Not provided"
+                ),
+              },
+              {
+                label: "Employment Type",
+                declared: declaredApplicant.employmentType,
+                verified: activeVerification?.verifiedEmploymentType || null,
+                effective:
+                  activeVerification?.verifiedEmploymentType ??
+                  declaredApplicant.employmentType,
+              },
+              {
+                label: "Employer / Work Experience",
+                declared: `${declaredApplicant.employerName || "—"} (${
+                  declaredApplicant.workExperienceYears !== null
+                    ? `${declaredApplicant.workExperienceYears} yrs`
+                    : "N/A"
+                })`,
+                verified:
+                  activeVerification?.verifiedEmployerName ||
+                  (activeVerification?.verifiedWorkExperienceYears !== null &&
+                    activeVerification?.verifiedWorkExperienceYears !== undefined)
+                    ? `${activeVerification?.verifiedEmployerName || "—"} (${
+                        activeVerification?.verifiedWorkExperienceYears !== null &&
+                        activeVerification?.verifiedWorkExperienceYears !== undefined
+                          ? `${activeVerification.verifiedWorkExperienceYears} yrs`
+                          : "—"
+                      })`
+                    : null,
+                effective: `${
+                  activeVerification?.verifiedEmployerName ??
+                  declaredApplicant.employerName ??
+                  "—"
+                } (${
+                  activeVerification?.verifiedWorkExperienceYears ??
+                  declaredApplicant.workExperienceYears ??
+                  "N/A"
+                }${
+                  activeVerification?.verifiedWorkExperienceYears != null ||
+                  declaredApplicant.workExperienceYears != null
+                    ? " yrs"
+                    : ""
+                })`,
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-1.5"
+              >
+                <div className="font-semibold text-slate-900 dark:text-white">
+                  {row.label}
+                </div>
+                <div className="grid grid-cols-1 gap-1 text-[11px]">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Applicant-Declared:</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{row.declared}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Officer-Verified:</span>
+                    {row.verified ? (
+                      <Badge variant="info" className="text-[10px]">{row.verified}</Badge>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </div>
+                  <div className="flex justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                    <span className="text-slate-600 dark:text-slate-400 font-medium">Effective:</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{row.effective}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Comparison Table */}
+          <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300">

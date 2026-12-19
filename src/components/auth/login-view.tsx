@@ -132,15 +132,15 @@ export function LoginForm() {
         <div className="flex flex-col sm:flex-row items-center justify-between w-full gap-2 text-xs text-slate-500 dark:text-slate-400">
           <Link
             href="/auth/forgot-password"
-            className="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline transition-colors"
+            className="inline-flex items-center min-h-11 sm:min-h-0 px-1 font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline transition-colors"
           >
             Forgot password?
           </Link>
-          <div>
-            <span>New user? </span>
+          <div className="inline-flex items-center gap-1">
+            <span>New user?</span>
             <Link
               href="/auth/register"
-              className="font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline transition-colors"
+              className="inline-flex items-center min-h-11 sm:min-h-0 px-1 font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline transition-colors"
             >
               Register here
             </Link>

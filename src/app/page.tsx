@@ -32,7 +32,7 @@ export default async function HomePage() {
               <Sparkles className="h-3.5 w-3.5 text-blue-400" /> CrediGuide AI • Autonomous Lending Intelligence
             </span>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> Stage 2 Engine Verified (5/5 Tests Passed)
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" /> Deterministic Policy Engine Verified
             </span>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
               <Database className="h-3.5 w-3.5 text-indigo-400" /> Provider: {dataProvider.providerName}
@@ -91,7 +91,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* Primary Chatbot Interface Section (Stage 3C Prototype) */}
+      {/* Primary Chatbot Interface Section */}
       <section id="chat-assistant" className="scroll-mt-20">
         <ChatInterface />
       </section>
