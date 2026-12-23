@@ -9,22 +9,46 @@ import {
   DocumentItem,
 } from "@/types/domain";
 
+export const MAX_CHAT_MESSAGE_LENGTH = 1_000;
+export const MAX_CONVERSATION_HISTORY_MESSAGES = 16;
+export const MAX_TOTAL_CHAT_HISTORY_CHARS = 16_000;
+export const MAX_CHAT_REQUEST_BYTES = 32_768;
+
 /**
- * Message in conversation history
+ * Message in conversation history (client input strictly permits only 'user' or 'assistant')
  */
 export interface ChatMessage {
   id: string;
-  role: "user" | "assistant" | "system";
+  role: "user" | "assistant";
   content: string;
   timestamp: string;
 }
 
-export const ChatMessageSchema = z.object({
-  id: z.string(),
-  role: z.enum(["user", "assistant", "system"]),
-  content: z.string(),
-  timestamp: z.string(),
-});
+export const ChatMessageSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1, "History message id is required.")
+      .max(80, "History message id exceeds 80 characters."),
+    role: z.enum(["user", "assistant"], {
+      message: "Only 'user' and 'assistant' message roles are permitted.",
+    }),
+    content: z
+      .string()
+      .trim()
+      .min(1, "History message content cannot be empty.")
+      .max(
+        MAX_CHAT_MESSAGE_LENGTH,
+        `History message must not exceed ${MAX_CHAT_MESSAGE_LENGTH} characters.`
+      ),
+    timestamp: z
+      .string()
+      .trim()
+      .min(1, "History message timestamp is required.")
+      .max(64, "History message timestamp is too long."),
+  })
+  .strict();
 
 /**
  * Extracted Partial Applicant Data from free-text user messages
@@ -47,23 +71,25 @@ export interface ExtractedApplicantData {
   confidence?: number;
 }
 
-export const ExtractedApplicantDataSchema = z.object({
-  firstName: z.string().optional(),
-  lastName: z.string().optional(),
-  email: z.string().optional(),
-  phone: z.string().optional(),
-  age: z.number().int().optional(),
-  employmentType: z.string().optional(),
-  employerName: z.string().optional(),
-  monthlyNetIncome: z.number().optional(),
-  existingMonthlyEmi: z.number().optional(),
-  creditScore: z.number().int().optional(),
-  city: z.string().optional(),
-  requestedAmount: z.number().optional(),
-  requestedTenureMonths: z.number().int().optional(),
-  workExperienceYears: z.number().optional(),
-  confidence: z.number().optional(),
-});
+export const ExtractedApplicantDataSchema = z
+  .object({
+    firstName: z.string().max(100).optional(),
+    lastName: z.string().max(100).optional(),
+    email: z.string().max(254).optional(),
+    phone: z.string().max(32).optional(),
+    age: z.number().int().min(0).max(120).optional(),
+    employmentType: z.string().max(64).optional(),
+    employerName: z.string().max(150).optional(),
+    monthlyNetIncome: z.number().finite().min(0).max(100_000_000).optional(),
+    existingMonthlyEmi: z.number().finite().min(0).max(100_000_000).optional(),
+    creditScore: z.number().int().min(300).max(900).optional(),
+    city: z.string().max(100).optional(),
+    requestedAmount: z.number().finite().min(0).max(100_000_000).optional(),
+    requestedTenureMonths: z.number().int().min(1).max(360).optional(),
+    workExperienceYears: z.number().finite().min(0).max(80).optional(),
+    confidence: z.number().finite().min(0).max(1).optional(),
+  })
+  .strict();
 
 /**
  * Conversation State persisted across chat turns
@@ -76,13 +102,40 @@ export interface ConversationState {
   conversationHistory: ChatMessage[];
 }
 
-export const ConversationStateSchema = z.object({
-  applicantProfile: ExtractedApplicantDataSchema.default({}),
-  collectedFields: z.array(z.string()).default([]),
-  missingFields: z.array(z.string()).default([]),
-  currentQuestion: z.string().nullable().default(null),
-  conversationHistory: z.array(ChatMessageSchema).default([]),
-});
+export const ConversationStateSchema = z
+  .object({
+    applicantProfile: ExtractedApplicantDataSchema.default({}),
+    collectedFields: z
+      .array(z.string().trim().min(1).max(64))
+      .max(20, "Too many collectedFields entries.")
+      .default([]),
+    missingFields: z
+      .array(z.string().trim().min(1).max(64))
+      .max(20, "Too many missingFields entries.")
+      .default([]),
+    currentQuestion: z
+      .string()
+      .max(500, "currentQuestion exceeds maximum length.")
+      .nullable()
+      .default(null),
+    conversationHistory: z
+      .array(ChatMessageSchema)
+      .max(
+        MAX_CONVERSATION_HISTORY_MESSAGES,
+        `Conversation history must not exceed ${MAX_CONVERSATION_HISTORY_MESSAGES} messages.`
+      )
+      .default([]),
+  })
+  .strict()
+  .refine(
+    (state) =>
+      state.conversationHistory.reduce((sum, msg) => sum + msg.content.length, 0) <=
+      MAX_TOTAL_CHAT_HISTORY_CHARS,
+    {
+      message: `Total conversation history length must not exceed ${MAX_TOTAL_CHAT_HISTORY_CHARS} characters.`,
+      path: ["conversationHistory"],
+    }
+  );
 
 /**
  * Structured Chat Service Output validated by Zod
@@ -94,6 +147,7 @@ export interface ChatServiceResponse {
   missingFields: string[];
   nextQuestion: string | null;
   readyForAssessment: boolean;
+  privacyWarning?: string;
   assessment?: DeterministicAssessmentResponse;
   status?: EligibilityStatus;
   financialMetrics?: FinancialMetrics;
@@ -110,6 +164,7 @@ export const ChatServiceResponseSchema = z.object({
   missingFields: z.array(z.string()),
   nextQuestion: z.string().nullable(),
   readyForAssessment: z.boolean(),
+  privacyWarning: z.string().optional(),
   assessment: z.any().optional(),
   status: EligibilityStatusEnum.optional(),
   financialMetrics: z.any().optional(),
@@ -122,10 +177,19 @@ export const ChatServiceResponseSchema = z.object({
 /**
  * Request payload for POST /api/chat
  */
-export const ChatApiRequestSchema = z.object({
-  message: z.string().min(1, "Message cannot be empty"),
-  conversationState: ConversationStateSchema.optional(),
-});
+export const ChatApiRequestSchema = z
+  .object({
+    message: z
+      .string()
+      .trim()
+      .min(1, "Message cannot be empty.")
+      .max(
+        MAX_CHAT_MESSAGE_LENGTH,
+        `Message must not exceed ${MAX_CHAT_MESSAGE_LENGTH} characters.`
+      ),
+    conversationState: ConversationStateSchema.optional(),
+  })
+  .strict();
 
 export type ChatApiRequest = z.infer<typeof ChatApiRequestSchema>;
 

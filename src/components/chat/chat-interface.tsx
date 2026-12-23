@@ -24,7 +24,7 @@ import { AssessmentResultCard } from "./assessment-result-card";
 import { ScenarioExplorer } from "./scenario-explorer";
 
 let messageSequence = 0;
-function createChatMessage(role: "user" | "assistant" | "system", content: string): ChatMessage {
+function createChatMessage(role: "user" | "assistant", content: string): ChatMessage {
   messageSequence += 1;
   return {
     id: `${role}-${messageSequence}`,
