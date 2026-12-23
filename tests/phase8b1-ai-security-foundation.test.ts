@@ -193,7 +193,7 @@ async function runTests() {
         (process.env as Record<string, string | undefined>).AI_PROVIDER = "gemini";
         assert.throws(() => getAIService(), AIConfigurationError);
 
-        // Even with a syntactically plausible key in 8B.1, Gemini runtime refuses silent fallback to mock
+        // With a valid server key in production, getAIService() selects GeminiAIService (never mock)
         const fakeTestKey = "AIzaTestServerOnlyKeyExample123456";
         assert.strictEqual(
           getGeminiApiKey({
@@ -204,7 +204,8 @@ async function runTests() {
           fakeTestKey
         );
         (process.env as Record<string, string | undefined>).GEMINI_API_KEY = fakeTestKey;
-        assert.throws(() => getAIService(), AIConfigurationError);
+        const prodAi = getAIService();
+        assert.strictEqual(prodAi.providerName, "GEMINI_API");
       } finally {
         resetAIServiceInstance();
         (process.env as Record<string, string | undefined>).NODE_ENV = origEnv.NODE_ENV;

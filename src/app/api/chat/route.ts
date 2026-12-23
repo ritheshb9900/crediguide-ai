@@ -18,6 +18,7 @@ import {
 import { SessionContext } from "@/lib/auth/types";
 import { AIConfigurationError, getAIConfig } from "@/lib/config/ai";
 import {
+  AIServiceError,
   ChatApiRequestSchema,
   ChatServiceResponseSchema,
   MAX_CHAT_REQUEST_BYTES,
@@ -242,7 +243,7 @@ export async function POST(request: Request) {
       message,
       conversationState,
       {
-        sessionContext: authenticatedApplicantContext,
+        sessionContext: authenticatedContext,
         persistAssessment: Boolean(authenticatedApplicantContext),
         source: "CHATBOT",
       }
@@ -259,6 +260,22 @@ export async function POST(request: Request) {
       { status: 200 }
     );
   } catch (error) {
+    if (error instanceof AIServiceError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: error.code,
+          error: error.message,
+        },
+        {
+          status: error.status,
+          ...(error.retryAfterSeconds
+            ? { headers: { "Retry-After": String(error.retryAfterSeconds) } }
+            : {}),
+        }
+      );
+    }
+
     if (error instanceof AIConfigurationError) {
       return NextResponse.json(
         {

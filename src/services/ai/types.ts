@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SessionContext } from "@/lib/auth/types";
 import {
   PreliminaryAssessmentResult,
   DeterministicAssessmentResponse,
@@ -8,6 +9,26 @@ import {
   ExplainedCriterion,
   DocumentItem,
 } from "@/types/domain";
+
+export class AIServiceError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code:
+      | "AI_RATE_LIMITED"
+      | "AI_AUTH_ERROR"
+      | "AI_TIMEOUT"
+      | "AI_SERVICE_UNAVAILABLE"
+      | "AI_INVALID_REQUEST"
+      | "AI_EMPTY_RESPONSE"
+      | "AI_INVALID_RESPONSE"
+      | "AI_TOOL_LIMIT_EXCEEDED",
+    message: string,
+    public readonly retryAfterSeconds?: number
+  ) {
+    super(message);
+    this.name = "AIServiceError";
+  }
+}
 
 export const MAX_CHAT_MESSAGE_LENGTH = 1_000;
 export const MAX_CONVERSATION_HISTORY_MESSAGES = 16;
@@ -68,6 +89,7 @@ export interface ExtractedApplicantData {
   requestedAmount?: number;
   requestedTenureMonths?: number;
   workExperienceYears?: number;
+  productCode?: string;
   confidence?: number;
 }
 
@@ -87,6 +109,13 @@ export const ExtractedApplicantDataSchema = z
     requestedAmount: z.number().finite().min(0).max(100_000_000).optional(),
     requestedTenureMonths: z.number().int().min(1).max(360).optional(),
     workExperienceYears: z.number().finite().min(0).max(80).optional(),
+    productCode: z
+      .string()
+      .trim()
+      .min(2)
+      .max(64)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional(),
     confidence: z.number().finite().min(0).max(1).optional(),
   })
   .strict();
@@ -147,6 +176,7 @@ export interface ChatServiceResponse {
   missingFields: string[];
   nextQuestion: string | null;
   readyForAssessment: boolean;
+  providerUsed?: string;
   privacyWarning?: string;
   assessment?: DeterministicAssessmentResponse;
   status?: EligibilityStatus;
@@ -164,6 +194,7 @@ export const ChatServiceResponseSchema = z.object({
   missingFields: z.array(z.string()),
   nextQuestion: z.string().nullable(),
   readyForAssessment: z.boolean(),
+  providerUsed: z.string().optional(),
   privacyWarning: z.string().optional(),
   assessment: z.any().optional(),
   status: EligibilityStatusEnum.optional(),
@@ -215,6 +246,12 @@ export interface AIChatInput {
  * The AI MUST NEVER independently compute or decide final preliminary eligibility.
  * All eligibility calculations and determinations are strictly owned by the Deterministic Engine.
  */
+export interface ChatTurnServerContext {
+  sessionContext?: SessionContext | null;
+  correlationId?: string;
+  onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void;
+}
+
 export interface IAIService {
   readonly providerName: string;
 
@@ -224,7 +261,8 @@ export interface IAIService {
    */
   processChatMessage(
     userMessage: string,
-    state?: Partial<ConversationState>
+    state?: Partial<ConversationState>,
+    serverContext?: ChatTurnServerContext
   ): Promise<ChatServiceResponse>;
 
   /**

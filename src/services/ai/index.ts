@@ -1,6 +1,7 @@
 import { IAIService } from "./types";
 import { MockAIService } from "./mock-ai-service";
-import { AIConfigurationError, getAIConfig } from "@/lib/config/ai";
+import { GeminiAIService } from "./gemini-ai-service";
+import { getAIConfig } from "@/lib/config/ai";
 
 let cachedAIService: IAIService | null = null;
 let cachedProviderKey: string | null = null;
@@ -9,12 +10,14 @@ let cachedProviderKey: string | null = null;
  * Returns the configured AI conversational service after validating server configuration.
  *
  * Security Invariants:
- * - Never returns MockAIService silently when `AI_PROVIDER=gemini` or in `NODE_ENV=production`.
- * - Fails closed with `AIConfigurationError` on missing/invalid Gemini credentials or unimplemented Gemini runtime.
+ * - Selects `GeminiAIService` when `AI_PROVIDER=gemini` (with verified server API key).
+ * - Selects `MockAIService` only when `AI_PROVIDER=mock` in non-production environments.
+ * - Fails closed with `AIConfigurationError` in `NODE_ENV=production` on missing/invalid config,
+ *   never silently falling back to `MockAIService`.
  */
 export function getAIService(): IAIService {
   const config = getAIConfig();
-  const nextCacheKey = `${config.provider}:${config.isProduction}`;
+  const nextCacheKey = `${config.provider}:${config.isProduction}:${config.model}`;
 
   if (
     cachedAIService &&
@@ -24,9 +27,9 @@ export function getAIService(): IAIService {
   }
 
   if (config.provider === "gemini") {
-    throw new AIConfigurationError(
-      "Gemini conversational service runtime is pending Phase 8B.2/8B.3 activation. Refusing silent fallback to MockAIService."
-    );
+    cachedAIService = new GeminiAIService({ config });
+    cachedProviderKey = nextCacheKey;
+    return cachedAIService;
   }
 
   cachedAIService = new MockAIService();
@@ -44,4 +47,6 @@ export function resetAIServiceInstance(instance?: IAIService): void {
 
 export * from "./types";
 export * from "./mock-ai-service";
+export * from "./gemini-ai-service";
 export * from "./pii-redactor";
+export * from "./system-instructions";

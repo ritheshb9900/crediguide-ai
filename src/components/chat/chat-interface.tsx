@@ -103,12 +103,15 @@ export function ChatInterface() {
   const [input, setInput] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [privacyWarning, setPrivacyWarning] = useState<string | null>(null);
+  const [lastFailedMessage, setLastFailedMessage] = useState<string | null>(null);
   const [assessment, setAssessment] = useState<DeterministicAssessmentResponse | null>(null);
   const [showScenarioExplorer, setShowScenarioExplorer] = useState<boolean>(false);
   const [isMobilePanelOpen, setIsMobilePanelOpen] = useState<boolean>(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
 
   // Scroll chat feed internally without scrolling the outer homepage window away from the hero.
   const hasInteractedRef = useRef(false);
@@ -121,39 +124,49 @@ export function ChatInterface() {
 
   const handleSendMessage = async (textToSend?: string) => {
     const messageContent = (textToSend || input).trim();
-    if (!messageContent || isLoading) return;
+    if (!messageContent || isLoading || isSubmittingRef.current) return;
 
+    isSubmittingRef.current = true;
     hasInteractedRef.current = true;
     setError(null);
+    setPrivacyWarning(null);
+    setLastFailedMessage(null);
     setInput("");
 
+    const previousMessages = messages;
     const userMessage = createChatMessage("user", messageContent);
 
     // 1. Add user message to UI immediately
-    const updatedHistory = [...messages, userMessage];
+    const updatedHistory = [...previousMessages, userMessage];
     setMessages(updatedHistory);
     setIsLoading(true);
 
     try {
-      // 2. Send payload to POST /api/chat
+      // 2. Send payload to POST /api/chat (send last 16 history turns prior to current message)
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           message: messageContent,
           conversationState: {
             ...conversationState,
-            conversationHistory: updatedHistory,
+            conversationHistory: previousMessages.slice(-16),
           },
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
 
-      if (!response.ok || !data.success) {
+      if (!response.ok || !data?.success) {
         throw new Error(
-          data.error || "Sorry, I couldn't process your request. Please try again."
+          data?.error ||
+            "Sorry, the assistant could not process your request right now. Please try again."
         );
+      }
+
+      if (typeof data.privacyWarning === "string" && data.privacyWarning.trim().length > 0) {
+        setPrivacyWarning(data.privacyWarning);
       }
 
       // 3. Extract assistant response
@@ -172,7 +185,7 @@ export function ChatInterface() {
         collectedFields: data.collectedFields || [],
         missingFields: data.missingFields || [],
         currentQuestion: data.nextQuestion || null,
-        conversationHistory: [...updatedHistory, assistantMessage],
+        conversationHistory: [...updatedHistory, assistantMessage].slice(-16),
       });
 
       // 5. If assessment returned by deterministic engine, show result
@@ -180,13 +193,17 @@ export function ChatInterface() {
         setAssessment(data.assessment);
       }
     } catch (err) {
-      console.error("Chat communication error:", err);
+      console.error("Chat communication error:", err instanceof Error ? err.name : "Error");
+      // Preserve conversation state cleanly on recoverable failures and allow immediate retry
+      setMessages(previousMessages);
+      setLastFailedMessage(messageContent);
       setError(
         err instanceof Error
           ? err.message
           : "An unexpected error occurred while communicating with the assistant."
       );
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
       if (hasInteractedRef.current) {
         setTimeout(() => {
@@ -202,6 +219,8 @@ export function ChatInterface() {
     setAssessment(null);
     setShowScenarioExplorer(false);
     setError(null);
+    setPrivacyWarning(null);
+    setLastFailedMessage(null);
     setInput("");
     inputRef.current?.focus();
   };
@@ -244,7 +263,7 @@ export function ChatInterface() {
               </Badge>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Deterministic Credit Policy Engine &bull; AI Entity Extraction &bull; Zero External Keys
+              Deterministic Credit Policy Engine &bull; Verified Backend Tools &bull; Privacy Protected
             </p>
           </div>
         </div>
@@ -333,11 +352,32 @@ export function ChatInterface() {
             <div ref={messagesEndRef} />
           </div>
 
+          {/* Privacy Redaction Notice */}
+          {privacyWarning && (
+            <div role="status" className="mx-4 mb-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" aria-hidden="true" />
+              <span>{privacyWarning}</span>
+            </div>
+          )}
+
           {/* Error Banner */}
           {error && (
-            <div role="alert" className="mx-4 mb-2 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-              <span>{error}</span>
+            <div role="alert" className="mx-4 mb-2 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+              {lastFailedMessage && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleSendMessage(lastFailedMessage)}
+                  className="shrink-0 h-7 px-2.5 text-[11px] border-rose-300 text-rose-800 hover:bg-rose-100"
+                >
+                  Retry
+                </Button>
+              )}
             </div>
           )}
 

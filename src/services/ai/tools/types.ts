@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { UserRole } from "@/generated/prisma/enums";
 import type { SessionContext } from "@/lib/auth/types";
+import type { DeterministicAssessmentResponse } from "@/types/domain";
 
 if (typeof window !== "undefined") {
   throw new Error(
@@ -48,11 +49,13 @@ export interface ToolExecutionContext {
   readonly applicantId: string | null;
   readonly sessionContext: SessionContext | null;
   readonly correlationId: string;
+  readonly onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void;
 }
 
 export function createToolExecutionContext(
   sessionContext: SessionContext | null | undefined,
-  correlationId?: string
+  correlationId?: string,
+  onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void
 ): ToolExecutionContext {
   const safeCorrelationId =
     typeof correlationId === "string" && correlationId.trim().length > 0
@@ -67,6 +70,7 @@ export function createToolExecutionContext(
       applicantId: null,
       sessionContext: null,
       correlationId: safeCorrelationId,
+      onAssessmentComputed,
     };
   }
 
@@ -77,6 +81,7 @@ export function createToolExecutionContext(
     applicantId: sessionContext.applicantId,
     sessionContext,
     correlationId: safeCorrelationId,
+    onAssessmentComputed,
   };
 }
 

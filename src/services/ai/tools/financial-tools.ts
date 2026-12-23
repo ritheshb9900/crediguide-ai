@@ -102,6 +102,14 @@ export async function executeCollectAssessmentParameters(
       }
     );
 
+    // Notify server-side orchestrator with applicant-safe full assessment (riskAssessment stripped)
+    // so UI result cards never trigger a second duplicate DB write.
+    if (context.onAssessmentComputed) {
+      const safeAssessmentForUi = { ...assessment };
+      delete safeAssessmentForUi.riskAssessment;
+      context.onAssessmentComputed(safeAssessmentForUi);
+    }
+
     // Strictly sanitize output: omit riskAssessment (officer-only), internal product IDs, and applicant PII
     return {
       persistedForApplicant: Boolean(verifiedApplicantSession),

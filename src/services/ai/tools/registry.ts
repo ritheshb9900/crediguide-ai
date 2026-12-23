@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FunctionDeclaration } from "@google/genai";
 import { UserRole } from "@/generated/prisma/enums";
 import {
   CalculateEmiEstimateInputSchema,
@@ -165,5 +166,27 @@ export function listAllowlistedTools(
     return (
       context.isAuthenticated && context.userRole === UserRole.LOAN_APPLICANT
     );
+  });
+}
+
+function stripJsonSchemaMeta(raw: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...raw };
+  delete copy.$schema;
+  return copy;
+}
+
+/**
+ * Generates official `@google/genai` FunctionDeclaration entries directly from the
+ * authoritative Zod schemas in `REGISTRY_MAP`, ensuring single-source-of-truth parity.
+ */
+export function getGeminiFunctionDeclarations(): FunctionDeclaration[] {
+  return ALLOWLISTED_TOOL_NAMES.map((name) => {
+    const def = REGISTRY_MAP[name];
+    const jsonSchema = z.toJSONSchema(def.inputSchema) as Record<string, unknown>;
+    return {
+      name: def.name,
+      description: def.description,
+      parametersJsonSchema: stripJsonSchemaMeta(jsonSchema),
+    };
   });
 }
