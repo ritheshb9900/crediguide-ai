@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hashToken } from "@/lib/auth/tokens";
 import { hashPassword } from "@/lib/auth/password";
-import { revokeAllUserSessions } from "@/lib/auth/session";
+import { enforceRouteRateLimit } from "@/lib/auth/rate-limiter";
+import { extractClientIp, revokeAllUserSessions } from "@/lib/auth/session";
 import { ResetPasswordInputSchema } from "@/lib/auth/validation";
 import { requireCsrf } from "@/lib/auth/csrf";
 
@@ -31,6 +32,23 @@ export async function POST(request: Request) {
   const csrfError = requireCsrf(request);
   if (csrfError) {
     return csrfError;
+  }
+
+  // Enforce distributed rate limit BEFORE JSON parsing and Argon2id hashing
+  const clientIp = extractClientIp(request);
+  const rateLimitError = await enforceRouteRateLimit({
+    endpointLabel: "auth:reset-password",
+    buckets: [
+      {
+        key: `auth:reset-password:ip:${clientIp}`,
+        limit: 10,
+        windowMs: 15 * 60 * 1000, // 10 password reset attempts per 15 minutes per IP
+        message: "Too many password reset confirmation attempts. Please try again later.",
+      },
+    ],
+  });
+  if (rateLimitError) {
+    return rateLimitError;
   }
 
   try {

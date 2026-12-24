@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { UserRole } from "@/generated/prisma/enums";
 import { requireCsrf } from "@/lib/auth/csrf";
+import { enforceRouteRateLimit } from "@/lib/auth/rate-limiter";
 import {
+  extractClientIp,
   extractSessionTokenFromRequest,
   validateDatabaseSession,
 } from "@/lib/auth/session";
@@ -15,6 +17,7 @@ import {
 export async function POST(request: Request) {
   try {
     const rawToken = extractSessionTokenFromRequest(request);
+    let authenticatedUserId: string | null = null;
     let authenticatedApplicantContext: SessionContext | null = null;
 
     if (rawToken) {
@@ -23,12 +26,34 @@ export async function POST(request: Request) {
         return csrfError;
       }
       const sessionResult = await validateDatabaseSession(rawToken);
-      if (
-        sessionResult.isValid &&
-        sessionResult.context.user.role === UserRole.LOAN_APPLICANT
-      ) {
-        authenticatedApplicantContext = sessionResult.context;
+      if (sessionResult.isValid) {
+        authenticatedUserId = sessionResult.context.user.id;
+        if (sessionResult.context.user.role === UserRole.LOAN_APPLICANT) {
+          authenticatedApplicantContext = sessionResult.context;
+        }
       }
+    }
+
+    // Distributed rate limiting (per authenticated user or trusted client IP; fail closed)
+    const bucketKey = authenticatedUserId
+      ? `eligibility:user:${authenticatedUserId}`
+      : `eligibility:ip:${extractClientIp(request)}`;
+
+    const rateLimitError = await enforceRouteRateLimit({
+      endpointLabel: "eligibility",
+      serviceUnavailableMessage:
+        "Eligibility service security rate-limiting infrastructure is temporarily unavailable.",
+      buckets: [
+        {
+          key: bucketKey,
+          limit: 30,
+          windowMs: 60 * 1000, // 30 assessments per minute per user or IP
+          message: "Too many eligibility assessment requests. Please wait before trying again.",
+        },
+      ],
+    });
+    if (rateLimitError) {
+      return rateLimitError;
     }
 
     let body: unknown;

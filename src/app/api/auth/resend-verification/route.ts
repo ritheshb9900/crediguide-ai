@@ -7,8 +7,7 @@ import {
 } from "@/lib/auth/tokens";
 import { getEmailProvider } from "@/lib/auth/email-provider";
 import {
-  getRateLimiter,
-  RateLimiterConfigurationError,
+  enforceRouteRateLimit,
 } from "@/lib/auth/rate-limiter";
 import { extractClientIp } from "@/lib/auth/session";
 import { ResendVerificationInputSchema } from "@/lib/auth/validation";
@@ -78,55 +77,25 @@ export async function POST(request: Request) {
     const clientIp = extractClientIp(request);
 
     // 2. Dual-Bucket Rate Limiting (IP + Account)
-    try {
-      const rateLimiter = getRateLimiter();
-
-      // IP limit: 5 requests per 15 minutes
-      const ipLimitResult = await rateLimiter.consume(
-        `auth:resend-verification:ip:${clientIp}`,
-        5,
-        15 * 60 * 1000
-      );
-      if (!ipLimitResult.allowed) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "RATE_LIMIT_EXCEEDED",
-            message: "Too many verification requests. Please try again later.",
-          },
-          { status: 429 }
-        );
-      }
-
-      // Account email limit: 3 requests per 15 minutes
-      const emailLimitResult = await rateLimiter.consume(
-        `auth:resend-verification:email:${email}`,
-        3,
-        15 * 60 * 1000
-      );
-      if (!emailLimitResult.allowed) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "RATE_LIMIT_EXCEEDED",
-            message: "Too many verification requests for this account. Please try again later.",
-          },
-          { status: 429 }
-        );
-      }
-    } catch (rateLimitErr) {
-      if (rateLimitErr instanceof RateLimiterConfigurationError) {
-        console.error("CRITICAL RATE LIMITER ERROR:", rateLimitErr.message);
-        return NextResponse.json(
-          {
-            success: false,
-            error: "SERVICE_UNAVAILABLE",
-            message: "Authentication service security infrastructure is unconfigured.",
-          },
-          { status: 503 }
-        );
-      }
-      throw rateLimitErr;
+    const rateLimitError = await enforceRouteRateLimit({
+      endpointLabel: "auth:resend-verification",
+      buckets: [
+        {
+          key: `auth:resend-verification:ip:${clientIp}`,
+          limit: 5,
+          windowMs: 15 * 60 * 1000,
+          message: "Too many verification requests. Please try again later.",
+        },
+        {
+          key: `auth:resend-verification:email:${email}`,
+          limit: 3,
+          windowMs: 15 * 60 * 1000,
+          message: "Too many verification requests for this account. Please try again later.",
+        },
+      ],
+    });
+    if (rateLimitError) {
+      return rateLimitError;
     }
 
     // 3. User Lookup

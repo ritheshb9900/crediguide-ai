@@ -7,10 +7,9 @@ import {
   sleep,
 } from "@/lib/auth/password";
 import {
-  getRateLimiter,
-  RateLimiterConfigurationError,
+  enforceRouteRateLimit,
 } from "@/lib/auth/rate-limiter";
-import { createDatabaseSession } from "@/lib/auth/session";
+import { createDatabaseSession, extractClientIp } from "@/lib/auth/session";
 import { requireCsrf } from "@/lib/auth/csrf";
 
 // Constant dummy hash to simulate Argon2id verification for nonexistent users
@@ -55,53 +54,30 @@ export async function POST(request: Request) {
 
     const { email, password } = validationResult.data;
 
-    // 2. Client IP Extraction
-    const forwardedHeader = request.headers.get("x-forwarded-for");
-    const realIpHeader = request.headers.get("x-real-ip");
-    const clientIp =
-      (forwardedHeader ? forwardedHeader.split(",")[0].trim() : null) ||
-      realIpHeader ||
-      "127.0.0.1";
+    // 2. Trusted Client IP Extraction (ignores spoofed headers when TRUST_PROXY is disabled)
+    const clientIp = extractClientIp(request);
 
-    // 3. IP-Based Rate Limiting Check (Fail-closed in production)
-    try {
-      const rateLimiter = getRateLimiter();
-      const rateLimitKey = `auth:login:ip:${clientIp}`;
-      const rateLimitResult = await rateLimiter.consume(
-        rateLimitKey,
-        10,
-        15 * 60 * 1000 // 10 attempts per 15 minutes
-      );
-
-      if (!rateLimitResult.allowed) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "RATE_LIMIT_EXCEEDED",
-            message:
-              "Too many login attempts from this network. Please try again later.",
-            retryAfterSeconds: rateLimitResult.retryAfterSeconds,
-          },
-          { status: 429 }
-        );
-      }
-    } catch (rateLimiterErr) {
-      if (rateLimiterErr instanceof RateLimiterConfigurationError) {
-        console.error(
-          "SECURITY FAIL-CLOSED: Rate limiter configuration error in login:",
-          rateLimiterErr.message
-        );
-        return NextResponse.json(
-          {
-            success: false,
-            error: "SERVICE_UNAVAILABLE",
-            message:
-              "Authentication service security infrastructure is unconfigured.",
-          },
-          { status: 503 }
-        );
-      }
-      throw rateLimiterErr;
+    // 3. Distributed Rate Limiting Check (Fail-closed on configuration or backend outage)
+    const rateLimitError = await enforceRouteRateLimit({
+      endpointLabel: "auth:login",
+      buckets: [
+        {
+          key: `auth:login:ip:${clientIp}`,
+          limit: 10,
+          windowMs: 15 * 60 * 1000, // 10 attempts per 15 minutes
+          message:
+            "Too many login attempts from this network. Please try again later.",
+        },
+        {
+          key: `auth:login:email:${email}`,
+          limit: 15,
+          windowMs: 15 * 60 * 1000, // 15 attempts per 15 minutes per account identifier
+          message: "Too many login attempts. Please try again later.",
+        },
+      ],
+    });
+    if (rateLimitError) {
+      return rateLimitError;
     }
 
     // 4. User Lookup

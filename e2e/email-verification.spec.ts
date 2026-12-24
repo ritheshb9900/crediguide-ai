@@ -11,6 +11,15 @@ import {
 test.describe("Email Verification and Resend Workflows (E2E)", () => {
   const createdTestEmails: string[] = [];
 
+  test.beforeEach(async ({ page }) => {
+    const o1 = Math.floor(Math.random() * 200) + 10;
+    const o2 = Math.floor(Math.random() * 200) + 10;
+    const o3 = Math.floor(Math.random() * 200) + 10;
+    await page.setExtraHTTPHeaders({
+      "x-forwarded-for": `10.${o1}.${o2}.${o3}`,
+    });
+  });
+
   test.afterEach(async () => {
     while (createdTestEmails.length > 0) {
       const email = createdTestEmails.pop();

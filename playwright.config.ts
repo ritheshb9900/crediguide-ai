@@ -75,6 +75,8 @@ export default defineConfig({
       ENABLE_E2E_EMAIL_BRIDGE: "true",
       E2E_DATABASE_URL: e2eDbUrl,
       E2E_BRIDGE_SECRET: ephemeralBridgeSecret,
+      TRUST_PROXY: "true",
+      TRUSTED_PROXY_HOPS: "1",
     },
   },
 });

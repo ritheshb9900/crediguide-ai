@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hashToken } from "@/lib/auth/tokens";
+import { enforceRouteRateLimit } from "@/lib/auth/rate-limiter";
+import { extractClientIp } from "@/lib/auth/session";
 import { VerifyEmailInputSchema } from "@/lib/auth/validation";
 import { requireCsrf } from "@/lib/auth/csrf";
 
@@ -24,6 +26,22 @@ export async function POST(request: Request) {
   const csrfError = requireCsrf(request);
   if (csrfError) {
     return csrfError;
+  }
+
+  const clientIp = extractClientIp(request);
+  const rateLimitError = await enforceRouteRateLimit({
+    endpointLabel: "auth:verify-email",
+    buckets: [
+      {
+        key: `auth:verify-email:ip:${clientIp}`,
+        limit: 15,
+        windowMs: 15 * 60 * 1000, // 15 verification attempts per 15 minutes per IP
+        message: "Too many email verification attempts. Please try again later.",
+      },
+    ],
+  });
+  if (rateLimitError) {
+    return rateLimitError;
   }
 
   try {

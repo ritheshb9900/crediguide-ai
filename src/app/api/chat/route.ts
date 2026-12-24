@@ -7,8 +7,7 @@ import {
   validateCsrfOrigin,
 } from "@/lib/auth/csrf";
 import {
-  getRateLimiter,
-  RateLimiterConfigurationError,
+  enforceRouteRateLimit,
 } from "@/lib/auth/rate-limiter";
 import {
   extractClientIp,
@@ -136,49 +135,27 @@ export async function POST(request: Request) {
     // 2. Validate AI configuration & fail closed before parsing payloads or serving requests
     const aiConfig = getAIConfig();
 
-    // 3. Apply shared rate limiter BEFORE expensive AI/orchestration work
-    try {
-      const rateLimiter = getRateLimiter();
-      const bucketKey = authenticatedContext
-        ? `chat:user:${authenticatedContext.user.id}`
-        : `chat:ip:${extractClientIp(request)}`;
+    // 3. Apply shared fail-closed rate limiter BEFORE expensive AI/orchestration work
+    const bucketKey = authenticatedContext
+      ? `chat:user:${authenticatedContext.user.id}`
+      : `chat:ip:${extractClientIp(request)}`;
 
-      const rateLimitResult = await rateLimiter.consume(
-        bucketKey,
-        aiConfig.chatRateLimitPerMinute,
-        CHAT_RATE_LIMIT_WINDOW_MS
-      );
-
-      if (!rateLimitResult.allowed) {
-        const retryAfterSeconds = rateLimitResult.retryAfterSeconds ?? 60;
-        return NextResponse.json(
-          {
-            success: false,
-            code: "RATE_LIMIT_EXCEEDED",
-            error: "Too many chat requests. Please wait before sending another message.",
-            retryAfterSeconds,
-          },
-          {
-            status: 429,
-            headers: {
-              "Retry-After": String(retryAfterSeconds),
-            },
-          }
-        );
-      }
-    } catch (rateLimitErr) {
-      if (rateLimitErr instanceof RateLimiterConfigurationError) {
-        console.error("CRITICAL CHAT RATE LIMITER ERROR:", rateLimitErr.message);
-        return NextResponse.json(
-          {
-            success: false,
-            code: "SERVICE_UNAVAILABLE",
-            error: "Chat service security rate-limiting infrastructure is unconfigured.",
-          },
-          { status: 503 }
-        );
-      }
-      throw rateLimitErr;
+    const rateLimitError = await enforceRouteRateLimit({
+      endpointLabel: "chat",
+      responseFormat: "chat",
+      serviceUnavailableMessage:
+        "Chat service security rate-limiting infrastructure is unavailable.",
+      buckets: [
+        {
+          key: bucketKey,
+          limit: aiConfig.chatRateLimitPerMinute,
+          windowMs: CHAT_RATE_LIMIT_WINDOW_MS,
+          message: "Too many chat requests. Please wait before sending another message.",
+        },
+      ],
+    });
+    if (rateLimitError) {
+      return rateLimitError;
     }
 
     // 4. Enforce total raw payload byte ceiling before JSON parsing

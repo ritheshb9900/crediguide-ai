@@ -6,12 +6,30 @@ import { RegisterApplicantInputSchema } from "@/lib/auth/validation";
 import { hashPassword } from "@/lib/auth/password";
 import { generateSecureToken, hashToken } from "@/lib/auth/tokens";
 import { getEmailProvider } from "@/lib/auth/email-provider";
+import { enforceRouteRateLimit } from "@/lib/auth/rate-limiter";
+import { extractClientIp } from "@/lib/auth/session";
 import { requireCsrf } from "@/lib/auth/csrf";
 
 export async function POST(request: Request) {
   const csrfError = requireCsrf(request);
   if (csrfError) {
     return csrfError;
+  }
+
+  const clientIp = extractClientIp(request);
+  const rateLimitError = await enforceRouteRateLimit({
+    endpointLabel: "auth:register",
+    buckets: [
+      {
+        key: `auth:register:ip:${clientIp}`,
+        limit: 10,
+        windowMs: 15 * 60 * 1000, // 10 registration attempts per 15 minutes per IP
+        message: "Too many registration attempts from this network. Please try again later.",
+      },
+    ],
+  });
+  if (rateLimitError) {
+    return rateLimitError;
   }
 
   try {
