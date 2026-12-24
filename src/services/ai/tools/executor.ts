@@ -57,11 +57,15 @@ export async function executeAllowlistedTool<T = unknown>(
   context: ToolExecutionContext
 ): Promise<ToolExecutionResult<T>> {
   const correlationId = context.correlationId;
+  const finalize = <R extends ToolExecutionResult<T>>(res: R): R => {
+    context.onToolExecuted?.(res);
+    return res;
+  };
 
   // 1. Validate requested tool name against explicit allowlist
   const definition = getAllowlistedToolDefinition(toolName);
   if (!definition) {
-    return {
+    return finalize({
       ok: false,
       toolName,
       correlationId,
@@ -70,13 +74,13 @@ export async function executeAllowlistedTool<T = unknown>(
         code: "UNKNOWN_TOOL",
         message: `Tool '${toolName}' is not an allowlisted CrediGuide backend tool.`,
       },
-    };
+    });
   }
 
   // 2 & 3. Enforce server-derived authentication, role, and identity before executing
   const authError = authorizeToolScope(definition.permissionScope, context);
   if (authError) {
-    return {
+    return finalize({
       ok: false,
       toolName: definition.name,
       correlationId,
@@ -85,7 +89,7 @@ export async function executeAllowlistedTool<T = unknown>(
         code: authError.code,
         message: authError.message,
       },
-    };
+    });
   }
 
   // 4. Strictly validate arguments (normalize undefined/null to {} for parameterless-optional tools)
@@ -93,7 +97,7 @@ export async function executeAllowlistedTool<T = unknown>(
   const parsedArgs = definition.inputSchema.safeParse(normalizedInput);
   if (!parsedArgs.success) {
     const issue = parsedArgs.error.issues[0];
-    return {
+    return finalize({
       ok: false,
       toolName: definition.name,
       correlationId,
@@ -106,7 +110,7 @@ export async function executeAllowlistedTool<T = unknown>(
           fieldErrors: parsedArgs.error.flatten().fieldErrors,
         },
       },
-    };
+    });
   }
 
   // 5-9. Execute tool, sanitize, validate output schema, and trap errors safely
@@ -114,15 +118,15 @@ export async function executeAllowlistedTool<T = unknown>(
     const rawOutput = await definition.execute(parsedArgs.data, context);
     const validatedOutput = definition.outputSchema.parse(rawOutput) as T;
 
-    return {
+    return finalize({
       ok: true,
       toolName: definition.name,
       correlationId,
       data: validatedOutput,
-    };
+    });
   } catch (err) {
     if (err instanceof ToolExecutionError) {
-      return {
+      return finalize({
         ok: false,
         toolName: definition.name,
         correlationId,
@@ -132,7 +136,7 @@ export async function executeAllowlistedTool<T = unknown>(
           message: err.message,
           ...(err.details ? { details: err.details } : {}),
         },
-      };
+      });
     }
 
     // Log strictly correlationId + toolName + Error class (never raw args or PII)
@@ -141,7 +145,7 @@ export async function executeAllowlistedTool<T = unknown>(
       err instanceof Error ? err.name : "UnknownError"
     );
 
-    return {
+    return finalize({
       ok: false,
       toolName: definition.name,
       correlationId,
@@ -151,6 +155,6 @@ export async function executeAllowlistedTool<T = unknown>(
         message:
           "Unable to complete the requested banking lookup right now. Please try again later.",
       },
-    };
+    });
   }
 }

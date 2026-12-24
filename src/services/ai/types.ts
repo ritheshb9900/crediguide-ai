@@ -250,6 +250,7 @@ export interface ChatTurnServerContext {
   sessionContext?: SessionContext | null;
   correlationId?: string;
   onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void;
+  onToolExecuted?: (result: { ok: boolean; toolName: string; data?: unknown; error?: unknown }) => void;
 }
 
 export interface IAIService {

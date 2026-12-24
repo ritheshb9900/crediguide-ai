@@ -28,10 +28,14 @@ import {
  * 3. Execute deterministic `assessLoanEligibility()` at most once when all core fields are ready
  * 4. Strip internal officer risk intelligence & attach verified backend assessment metrics + non-sanction disclaimers
  */
+export interface OrchestrateChatOptions extends AssessLoanEligibilityOptions {
+  onToolExecuted?: (result: { ok: boolean; toolName: string; data?: unknown; error?: unknown }) => void;
+}
+
 export async function orchestrateChatAssessment(
   userMessage: string,
   conversationState?: Partial<ConversationState>,
-  options?: AssessLoanEligibilityOptions
+  options?: OrchestrateChatOptions
 ): Promise<ChatServiceResponse> {
   // 1. Redact sensitive identifiers and strip identifying profile attributes before AI processing
   const piiResult = redactSensitivePii(userMessage);
@@ -61,6 +65,7 @@ export async function orchestrateChatAssessment(
       onAssessmentComputed: (computed) => {
         capturedToolAssessment = computed;
       },
+      onToolExecuted: options?.onToolExecuted,
     }
   );
 

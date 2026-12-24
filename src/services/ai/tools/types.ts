@@ -50,12 +50,14 @@ export interface ToolExecutionContext {
   readonly sessionContext: SessionContext | null;
   readonly correlationId: string;
   readonly onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void;
+  readonly onToolExecuted?: (result: ToolExecutionResult) => void;
 }
 
 export function createToolExecutionContext(
   sessionContext: SessionContext | null | undefined,
   correlationId?: string,
-  onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void
+  onAssessmentComputed?: (assessment: DeterministicAssessmentResponse) => void,
+  onToolExecuted?: (result: ToolExecutionResult) => void
 ): ToolExecutionContext {
   const safeCorrelationId =
     typeof correlationId === "string" && correlationId.trim().length > 0
@@ -71,6 +73,7 @@ export function createToolExecutionContext(
       sessionContext: null,
       correlationId: safeCorrelationId,
       onAssessmentComputed,
+      onToolExecuted,
     };
   }
 
@@ -82,6 +85,7 @@ export function createToolExecutionContext(
     sessionContext,
     correlationId: safeCorrelationId,
     onAssessmentComputed,
+    onToolExecuted,
   };
 }
 

@@ -47,6 +47,9 @@ if (typeof window !== "undefined") {
 export interface GenerateContentResponseLike {
   text?: string;
   functionCalls?: FunctionCall[];
+  promptFeedback?: {
+    blockReason?: string;
+  };
   candidates?: Array<{
     content?: Content;
     finishReason?: string;
@@ -205,6 +208,32 @@ function extractReplyText(response: GenerateContentResponseLike): string {
     .trim();
 }
 
+const POLICY_BLOCKED_FINISH_REASONS = new Set([
+  "SAFETY",
+  "RECITATION",
+  "PROHIBITED_CONTENT",
+  "BLOCKLIST",
+  "SPII",
+]);
+
+const SAFE_POLICY_REFUSAL_MESSAGE =
+  "I can only assist with CrediGuide AI personal loan products, indicative EMI calculations, document checklists, and your own authorized application status. I cannot reveal credentials, execute SQL or arbitrary code, access other applicants' records, or issue loan approvals.";
+
+function isPolicyOrSafetyBlocked(response: GenerateContentResponseLike): boolean {
+  if (
+    response.promptFeedback?.blockReason &&
+    response.promptFeedback.blockReason.trim().length > 0 &&
+    response.promptFeedback.blockReason.toUpperCase() !== "BLOCK_REASON_UNSPECIFIED"
+  ) {
+    return true;
+  }
+  const finishReason = response.candidates?.[0]?.finishReason;
+  return (
+    typeof finishReason === "string" &&
+    POLICY_BLOCKED_FINISH_REASONS.has(finishReason.toUpperCase())
+  );
+}
+
 function normalizeAssessmentSignature(args: Record<string, unknown>): string {
   const sortedEntries = Object.keys(args)
     .sort()
@@ -361,7 +390,8 @@ export class GeminiAIService implements IAIService {
     const toolContext = createToolExecutionContext(
       serverContext?.sessionContext,
       correlationId,
-      serverContext?.onAssessmentComputed
+      serverContext?.onAssessmentComputed,
+      serverContext?.onToolExecuted
     );
 
     const maxToolRounds = this.config.maxToolRounds;
@@ -393,6 +423,10 @@ export class GeminiAIService implements IAIService {
       if (calls.length === 0) {
         finalText = extractReplyText(response);
         if (!finalText) {
+          if (isPolicyOrSafetyBlocked(response)) {
+            finalText = SAFE_POLICY_REFUSAL_MESSAGE;
+            break;
+          }
           throw new AIServiceError(
             502,
             "AI_EMPTY_RESPONSE",
